@@ -1,101 +1,21 @@
 <!DOCTYPE html>
-<html lang="ko">
+<html lang="ko" data-theme="dark" data-font="md">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0f0f0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>나만의 유튜브 인급동</title>
-  <style>
-    :root { --bg:#0f0f0f; --card:#1a1a1a; --sub:#151515; --text:#f1f1f1; --muted:#9e9e9e; --accent:#ff0033; --border:#2a2a2a; }
-    * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-    body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; }
-    header { position:sticky; top:0; z-index:30; background:rgba(15,15,15,.96); backdrop-filter:blur(10px); border-bottom:1px solid var(--border); padding:10px 12px 0; }
-    .top-row { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; gap:6px; }
-    h1 { margin:0; font-size:16px; font-weight:800; letter-spacing:-.3px; white-space:nowrap; }
-    h1 span { color:var(--accent); }
-    .top-actions { display:flex; align-items:center; gap:5px; }
-    .mini-btn { border:1px solid #3a3a3a; background:#222; color:#bbb; font-size:11.5px; font-weight:700; padding:5px 8.5px; border-radius:999px; cursor:pointer; white-space:nowrap; }
-    .mini-btn.dice { background:rgba(255,0,51,.18); border-color:var(--accent); color:#ff8095; }
-    .mini-btn.on { background:rgba(34,197,94,.2); border-color:#4ade80; color:#bbf7d0; }
-    .period-bar { display:grid; grid-template-columns:repeat(4,1fr); gap:6px; margin-bottom:8px; }
-    .p-btn { border:1px solid var(--border); background:#181818; color:var(--muted); font-size:12px; font-weight:700; padding:7px 2px; border-radius:9px; cursor:pointer; }
-    .p-btn.active { background:var(--accent); border-color:var(--accent); color:#fff; }
-    .mode-tabs { display:flex; gap:4px; }
-    .m-btn { flex:1; border:none; background:transparent; color:var(--muted); font-size:13.5px; font-weight:700; padding:8px 4px; border-bottom:2.5px solid transparent; cursor:pointer; }
-    .m-btn.active { color:var(--text); border-bottom-color:var(--accent); }
-    .wrap { max-width:740px; margin:0 auto; padding:10px 12px 64px; }
-    .filter-box { background:var(--sub); border:1px solid var(--border); border-radius:12px; padding:10px; margin-bottom:12px; }
-    .search-row { display:flex; gap:6px; margin-bottom:8px; }
-    .search-input { flex:1; background:#0f0f0f; border:1px solid #333; color:#fff; border-radius:9px; padding:8px 11px; font-size:13px; outline:none; }
-    .preset-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; }
-    .pre-btn { border:1px solid #383838; background:#222; color:#9a9a9a; font-size:11.5px; font-weight:700; padding:5px 9px; border-radius:999px; cursor:pointer; transition:all .12s; }
-    .pre-btn.active { background:#f1f1f1; border-color:#f1f1f1; color:#111; }
-    .pre-btn.explore.active { background:rgba(168,85,247,.25); border-color:#c084fc; color:#f3e8ff; }
-    .pre-btn.main.active { background:rgba(255,0,51,.22); border-color:var(--accent); color:#fff; }
-    .pre-btn.fold { margin-left:auto; background:transparent; border-color:#333; color:#93c5fd; }
-    .chips { display:flex; flex-wrap:wrap; gap:5.5px; margin-bottom:9px; }
-    .chips.compact { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; padding-bottom:2px; }
-    .chips.compact::-webkit-scrollbar { display:none; }
-    .chip { flex:0 0 auto; border:1px solid #333; background:#202020; color:#9a9a9a; font-size:11.5px; font-weight:700; padding:5px 9px; border-radius:999px; cursor:pointer; white-space:nowrap; }
-    .chip.active { background:rgba(255,0,51,.2); border-color:var(--accent); color:#fff; }
-    .tools-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; }
-    .sel { background:#222; color:#ddd; border:1px solid #383838; border-radius:8px; padding:5px 7px; font-size:11.5px; font-weight:600; }
-    .tgl { border:1px solid #383838; background:#202020; color:#999; border-radius:8px; padding:5px 8px; font-size:11.5px; font-weight:700; cursor:pointer; }
-    .tgl.on { background:rgba(59,130,246,.22); border-color:#60a5fa; color:#dbeafe; }
-    .status-line { display:flex; justify-content:space-between; align-items:center; font-size:11.5px; color:var(--muted); margin:0 2px 10px; }
-    .list { display:flex; flex-direction:column; gap:13px; }
-    .card { background:var(--card); border-radius:14px; overflow:hidden; border:1px solid var(--border); }
-    .card.watched { opacity:.55; }
-    .card-link { display:block; text-decoration:none; color:inherit; }
-    .thumb-wrap { position:relative; width:100%; aspect-ratio:16/9; background:#000; overflow:hidden; }
-    .thumb-wrap img { width:100%; height:100%; object-fit:cover; display:block; }
-    .rank-group { position:absolute; top:9px; left:9px; display:flex; align-items:center; gap:5px; }
-    .rank { min-width:27px; height:27px; padding:0 7px; border-radius:8px; background:rgba(0,0,0,.8); color:#fff; font-weight:800; font-size:13.5px; display:flex; align-items:center; justify-content:center; }
-    .rank.top-1 { background:#ff0033; }
-    .rank.top-2 { background:#ff6b00; }
-    .rank.top-3 { background:#e09f00; color:#111; }
-    .rc { font-size:10.5px; font-weight:800; padding:3px 6px; border-radius:6px; background:rgba(0,0,0,.8); }
-    .rc-new { background:#1e88e5; color:#fff; }
-    .rc-up { color:#4ade80; }
-    .rc-down { color:#f87171; }
-    .dur { position:absolute; bottom:8px; right:8px; background:rgba(0,0,0,.84); color:#fff; font-size:11.5px; font-weight:600; padding:2px 6px; border-radius:5px; }
-    .info { padding:11px 13px 8px; }
-    .title { margin:0 0 5px; font-size:15px; line-height:1.36; font-weight:700; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-    .meta { font-size:12px; color:var(--muted); margin-bottom:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-    .ch { color:#dcdcdc; font-weight:600; }
-    .badges { display:flex; flex-wrap:wrap; gap:5px; }
-    .pill { font-size:11px; font-weight:700; padding:3px 7.5px; border-radius:999px; }
-    .pill.g { background:rgba(59,130,246,.2); color:#93c5fd; }
-    .pill.vel { background:rgba(255,0,51,.17); color:#ff6b81; }
-    .pill.boost { background:rgba(255,193,7,.18); color:#ffd43b; }
-    .pill.talk { background:rgba(16,185,129,.2); color:#6ee7b7; }
-    .pill.like { background:rgba(244,114,182,.2); color:#f9a8d4; }
-    .pill.gl { background:rgba(168,85,247,.2); color:#d8b4fe; }
-    .footer { display:flex; justify-content:space-between; align-items:center; padding:4px 10px 9px; border-top:1px solid #232323; }
-    .f-btn { border:none; background:transparent; color:#888; font-size:11.5px; font-weight:600; padding:5px 7px; border-radius:7px; cursor:pointer; }
-    .f-btn.saved { color:#fbbf24; }
-    .f-btn.seen { color:#4ade80; }
-    .empty { text-align:center; color:var(--muted); padding:44px 16px; font-size:13.5px; line-height:1.6; }
-    .modal-bg { display:none; position:fixed; inset:0; z-index:50; background:rgba(0,0,0,.78); align-items:center; justify-content:center; padding:16px; }
-    .modal-bg.open { display:flex; }
-    .modal { width:100%; max-width:420px; background:#1c1c1c; border:1px solid #333; border-radius:16px; overflow:hidden; }
-    .modal-head { display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-bottom:1px solid #2b2b2b; font-weight:800; font-size:14px; }
-    .modal-body { padding:12px 14px 14px; }
-    .modal-btns { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px; }
-    .m-act { border:none; border-radius:10px; padding:10px; font-size:13px; font-weight:800; cursor:pointer; }
-    .m-act.go { background:var(--accent); color:#fff; text-align:center; text-decoration:none; }
-    .m-act.re { background:#2c2c2c; color:#eee; }
-  </style>
+  <link rel="stylesheet" href="style.css?v=3" />
 </head>
 <body>
   <header>
     <div class="top-row">
-      <h1><span>●</span> 유튜브 인급동</h1>
+      <h1><span>●</span> 실시간 인급동</h1>
       <div class="top-actions">
-        <button id="appBtn" class="mini-btn" onclick="toggleAppMode()">📱 앱 열기</button>
-        <button class="mini-btn dice" onclick="pickRandom()">🎲 뭐 볼까?</button>
-        <button id="resetBtn" class="mini-btn" style="display:none" onclick="resetHidden()">숨김해제</button>
+        <button id="appBtn" class="mini-btn" onclick="toggleAppMode()">📱 앱</button>
+        <button class="mini-btn dice" onclick="pickRandom()">🎲 뽑기</button>
+        <button id="mgrBtn" class="mini-btn" onclick="openMgr()">⚙️ 관리</button>
       </div>
     </div>
     <div class="period-bar">
@@ -113,304 +33,161 @@
 
   <div class="wrap">
     <div id="filterBox" class="filter-box">
-      <div class="search-row">
-        <input id="qInput" class="search-input" type="search" placeholder="제목·채널·주제 검색..." oninput="render()" />
+      <div class="filter-head">
+        <span style="font-size:12px;font-weight:800">🎛️ 검색 · 필터</span>
+        <div style="display:flex;gap:5px">
+          <button class="sm-btn" onclick="resetAllFilters()">↺ 초기화</button>
+          <button id="filterToggleBtn" class="sm-btn" onclick="toggleFilterBox()">필터 접기 ▴</button>
+        </div>
       </div>
-      <div class="preset-row">
-        <button class="pre-btn" data-preset="all" onclick="applyPreset('all')">전체</button>
-        <button class="pre-btn explore" data-preset="explore" onclick="applyPreset('explore')">🧭 낯선 분야 탐험</button>
-        <button class="pre-btn main" data-preset="main" onclick="applyPreset('main')">🔥 대중 인기</button>
-        <button class="pre-btn" data-preset="none" onclick="applyPreset('none')">해제</button>
-        <button id="foldBtn" class="pre-btn fold" onclick="toggleFold()">장르 30개 펼치기 ▾</button>
-      </div>
-      <div id="genreChips" class="chips compact"></div>
-      <div class="tools-row">
-        <select id="durSel" class="sel" onchange="render()">
-          <option value="all">⏱ 길이 전체</option>
-          <option value="s">~10분</option>
-          <option value="m">10~30분 (밥친구)</option>
-          <option value="l">30분+</option>
-        </select>
-        <select id="sortSel" class="sel" onchange="render()">
-          <option value="default">🔥 기간 인기순</option>
-          <option value="views">👀 총 조회수순</option>
-          <option value="talk">💬 댓글 폭발순</option>
-          <option value="new">🆕 최신 업로드순</option>
-        </select>
-        <button id="divBtn" class="tgl on" onclick="toggleDiv()">🎯 골고루</button>
-        <button id="unseenBtn" class="tgl" onclick="toggleUnseen()">👁 안본것만</button>
+      <div id="filterBody">
+        <div class="search-row">
+          <input id="qInput" class="search-input" type="search" placeholder="제목·채널·주제 검색 (엔터로 기록)" oninput="render()" onkeydown="if(event.key==='Enter')recordSearch()" />
+        </div>
+        <div id="histBar" class="h-strip" style="display:none"></div>
+        <div id="trendBar" class="h-strip" style="display:none"></div>
+        <div id="presetRow" class="preset-row"></div>
+        <div id="genreChips" class="chips compact"></div>
+        <div class="tools-row">
+          <select id="durSel" class="sel" onchange="render()">
+            <option value="all">⏱ 길이 전체</option>
+            <option value="s">~10분</option>
+            <option value="m">10~30분</option>
+            <option value="l">30분+</option>
+          </select>
+          <select id="sortSel" class="sel" onchange="render()">
+            <option value="default">🔥 기간 인기순</option>
+            <option value="boost">🚀 급등 배율순</option>
+            <option value="views">👀 총 조회수순</option>
+            <option value="like">👍 호평순</option>
+            <option value="talk">💬 댓글 폭발순</option>
+            <option value="new">🆕 최신순</option>
+          </select>
+          <select id="regSel" class="sel" onchange="render()">
+            <option value="all">🌐 국내+해외</option>
+            <option value="kr">🇰🇷 국내만</option>
+            <option value="global">🌍 해외만</option>
+          </select>
+          <select id="minViewSel" class="sel" onchange="render()">
+            <option value="0">👀 조회수 전체</option>
+            <option value="50000">5만+</option>
+            <option value="100000">10만+</option>
+            <option value="500000">50만+</option>
+            <option value="1000000">100만+</option>
+          </select>
+          <select id="ageSel" class="sel" onchange="render()">
+            <option value="0">🕒 업로드 전체</option>
+            <option value="24">24시간 내</option>
+            <option value="72">3일 내</option>
+            <option value="168">7일 내</option>
+          </select>
+          <select id="badgeSel" class="sel" onchange="render()">
+            <option value="all">🏷️ 배지 전체</option>
+            <option value="boost">🚀 급등만</option>
+            <option value="talk">💬 댓글폭발</option>
+            <option value="like">👍 호평만</option>
+          </select>
+          <button id="divBtn" class="tgl on" onclick="toggleDiv()">🎯 골고루</button>
+          <button id="unseenBtn" class="tgl" onclick="toggleUnseen()">👁 안본것만</button>
+          <button id="favOnlyBtn" class="tgl fav" onclick="toggleFavOnly()">⭐ 단골만</button>
+          <button id="viewBtn" class="tgl" onclick="cycleView()">▦ 카드</button>
+        </div>
       </div>
     </div>
 
+    <div id="savedBar" class="saved-bar">
+      <a id="playAllBtn" class="play-all" href="#" target="_blank" rel="noopener">▶ 저장함 연속 재생</a>
+      <button class="sm-btn danger" onclick="clearWatchedSaved()">🧹 시청완료 비우기</button>
+    </div>
+
     <div class="status-line">
-      <span id="countText">0개 표시</span>
-      <span>__UPDATED_AT__</span>
+      <span id="countText">0개 영상</span>
+      <span><span id="nextUpdateText"></span> · __UPDATED_AT__</span>
     </div>
     <div id="list" class="list"></div>
   </div>
 
-  <div id="randModal" class="modal-bg" onclick="if(event.target===this)closeModal()">
+  <button id="topFab" class="top-fab" onclick="scrollTo({top:0,behavior:'smooth'})">↑</button>
+  <div id="toast" class="toast"><span id="toastMsg"></span><button id="toastUndo" style="display:none">실행 취소</button></div>
+
+  <div id="randModal" class="modal-bg" onclick="if(event.target===this)closeModal('randModal')">
+    <div class="modal"><div class="modal-head"><span>🎲 오늘의 추천 영상</span><button class="f-btn" onclick="closeModal('randModal')">✕</button></div><div id="randBody" class="modal-body"></div></div>
+  </div>
+
+  <div id="previewModal" class="modal-bg" onclick="if(event.target===this)closePreview()">
     <div class="modal">
-      <div class="modal-head">
-        <span>🎲 오늘의 추천 영상</span>
-        <button class="f-btn" onclick="closeModal()">✕ 닫기</button>
+      <div class="modal-head"><span id="previewTitle">미리보기</span><button class="f-btn" onclick="closePreview()">✕</button></div>
+      <div class="modal-body">
+        <div class="embed-box"><iframe id="previewFrame" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
+        <div id="previewExtWrap" class="modal-btns"></div>
       </div>
-      <div id="randBody" class="modal-body"></div>
     </div>
   </div>
 
-  <script>
-    const DATA = __DATA_JSON__;
-    const GENRE_MAP = Object.fromEntries(DATA.genres);
-    const ALL_G = DATA.genres.map(g => g[0]);
-    const EXPLORE_G = ['home','camp','inst','car','science','history','psych','book','job','craft','art','pet','nature','health','mystery','world'];
-    const MAIN_G = ['sketch','variety','idol','movie','anime','food','travel','vlog','game','music','tech','economy','fashion','sports'];
-    const K_HIDE = 'yt_hide_v2', K_SAVE = 'yt_save_v2', K_SEEN = 'yt_seen_v2', K_CAT = 'yt_cat_v4', K_APP = 'yt_app_v1';
+  <div id="actionModal" class="modal-bg" onclick="if(event.target===this)closeModal('actionModal')">
+    <div class="modal"><div class="modal-head"><span id="actionTitle">메뉴</span><button class="f-btn" onclick="closeModal('actionModal')">✕</button></div><div id="actionBody" class="modal-body"></div></div>
+  </div>
 
-    const UA = navigator.userAgent || '';
-    const IS_IOS = /iPhone|iPad|iPod/i.test(UA) || (/Macintosh/i.test(UA) && navigator.maxTouchPoints > 1);
-    const IS_ANDROID_OR_TAB = /Android|SamsungBrowser|SM-|Galaxy/i.test(UA)
-      || (/Linux/i.test(UA) && navigator.maxTouchPoints > 0 && !IS_IOS)
-      || (navigator.userAgentData && navigator.userAgentData.platform === 'Android');
+  <div id="thumbModal" class="modal-bg" onclick="if(event.target===this)closeModal('thumbModal')">
+    <div class="modal">
+      <div class="modal-head"><span id="thumbTitle">썸네일</span><button class="f-btn" onclick="closeModal('thumbModal')">✕</button></div>
+      <div class="modal-body"><img id="thumbImg" style="width:100%;border-radius:10px;display:block" alt="" /></div>
+    </div>
+  </div>
 
-    function loadBool(k, def) {
-      const v = localStorage.getItem(k);
-      return v === null ? def : v === '1';
-    }
-    function loadSet(k, def) {
-      try { const v = JSON.parse(localStorage.getItem(k)); return new Set(Array.isArray(v) ? v : def); }
-      catch { return new Set(def); }
-    }
-    function saveSet(k, s) { localStorage.setItem(k, JSON.stringify([...s])); }
-    function sameSet(s, arr) { return s.size === arr.length && arr.every(x => s.has(x)); }
-
-    const state = {
-      period: 'live', mode: 'long', diverse: true, unseenOnly: false, expanded: false,
-      appMode: loadBool(K_APP, IS_ANDROID_OR_TAB || IS_IOS),
-      cats: loadSet(K_CAT, ALL_G),
-      hidden: loadSet(K_HIDE, []),
-      saved: loadSet(K_SAVE, []),
-      seen: loadSet(K_SEEN, []),
-      currentItems: [],
-    };
-
-    function esc(s) {
-      return String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-    }
-    function fmtNum(n) {
-      if (n >= 1e8) return (n/1e8).toFixed(1).replace(/\.0$/,'') + '억';
-      if (n >= 1e4) return (n/1e4).toFixed(1).replace(/\.0$/,'') + '만';
-      return n.toLocaleString();
-    }
-    function fmtDur(s) {
-      const h = Math.floor(s/3600), m = Math.floor((s%3600)/60), sec = s%60;
-      return h ? `${h}:${String(m).padStart(2,'0')}:${String(sec).padStart(2,'0')}` : `${m}:${String(sec).padStart(2,'0')}`;
-    }
-    function fmtAge(h) {
-      if (h < 1) return Math.max(Math.round(h*60), 1) + '분 전';
-      return h < 24 ? Math.floor(h) + '시간 전' : Math.floor(h/24) + '일 전';
-    }
-
-    function linkAttrs(v) {
-      const path = v.sh ? ('shorts/' + v.id) : ('watch?v=' + v.id);
-      const web = 'https://www.youtube.com/' + path;
-      if (state.appMode) {
-        if (IS_IOS) return `href="${web}" onclick="markSeen('${v.id}',this)"`;
-        const intent = `intent://www.youtube.com/${path}#Intent;scheme=https;action=android.intent.action.VIEW;package=com.google.android.youtube;S.browser_fallback_url=${encodeURIComponent(web)};end`;
-        return `href="${intent}" onclick="markSeen('${v.id}',this)"`;
-      }
-      return `href="${web}" target="_blank" rel="noopener" onclick="markSeen('${v.id}',this)"`;
-    }
-
-    function markSeen(id, el) {
-      state.seen.add(id); saveSet(K_SEEN, state.seen);
-      const card = el && el.closest && el.closest('.card');
-      if (card) card.classList.add('watched');
-    }
-
-    function toggleAppMode() { state.appMode = !state.appMode; localStorage.setItem(K_APP, state.appMode ? '1' : '0'); render(); }
-    function toggleFold() { state.expanded = !state.expanded; render(); }
-    function setPeriod(p) { state.period = p; document.querySelectorAll('.p-btn').forEach(b => b.classList.toggle('active', b.dataset.p === p)); render(); scrollTo({top:0,behavior:'smooth'}); }
-    function setMode(m) { state.mode = m; document.querySelectorAll('.m-btn').forEach(b => b.classList.toggle('active', b.dataset.m === m)); render(); scrollTo({top:0,behavior:'smooth'}); }
-    function toggleDiv() { state.diverse = !state.diverse; document.getElementById('divBtn').classList.toggle('on', state.diverse); render(); }
-    function toggleUnseen() { state.unseenOnly = !state.unseenOnly; document.getElementById('unseenBtn').classList.toggle('on', state.unseenOnly); render(); }
-    function toggleCat(g) { state.cats.has(g) ? state.cats.delete(g) : state.cats.add(g); saveSet(K_CAT, state.cats); render(); }
-    function applyPreset(type) {
-      if (type === 'all') state.cats = new Set(ALL_G);
-      else if (type === 'explore') state.cats = new Set(EXPLORE_G);
-      else if (type === 'main') state.cats = new Set(MAIN_G);
-      else state.cats = new Set();
-      saveSet(K_CAT, state.cats); render();
-    }
-    function toggleSave(id) { state.saved.has(id) ? state.saved.delete(id) : state.saved.add(id); saveSet(K_SAVE, state.saved); render(); }
-    function toggleSeen(id) { state.seen.has(id) ? state.seen.delete(id) : state.seen.add(id); saveSet(K_SEEN, state.seen); render(); }
-    function hideCh(btn) { const ch = btn.dataset.ch; if(!ch) return; state.hidden.add(ch); saveSet(K_HIDE, state.hidden); render(); }
-    function resetHidden() { if(!confirm('숨긴 채널을 모두 복구할까요?')) return; state.hidden.clear(); saveSet(K_HIDE, state.hidden); render(); }
-
-    function getMetric(v) {
-      if (state.period === 'daily') return v.p1;
-      if (state.period === 'weekly') return v.p7;
-      if (state.period === 'monthly') return v.p30;
-      return v.sc;
-    }
-
-    function updatePresetUI() {
-      const cur = sameSet(state.cats, ALL_G) ? 'all'
-        : sameSet(state.cats, EXPLORE_G) ? 'explore'
-        : sameSet(state.cats, MAIN_G) ? 'main'
-        : (state.cats.size === 0 ? 'none' : '');
-      document.querySelectorAll('.pre-btn[data-preset]').forEach(b => {
-        b.classList.toggle('active', b.dataset.preset === cur);
-      });
-    }
-
-    function renderChips(baseItems) {
-      updatePresetUI();
-      const cnt = {};
-      baseItems.forEach(v => cnt[v.g] = (cnt[v.g] || 0) + 1);
-      const el = document.getElementById('genreChips');
-      el.className = state.expanded ? 'chips' : 'chips compact';
-      document.getElementById('foldBtn').textContent = state.expanded ? '장르 접기 ▴' : `장르 ${ALL_G.length}개 펼치기 ▾`;
-      el.innerHTML = DATA.genres.map(([k, label]) =>
-        `<button class="chip ${state.cats.has(k) ? 'active' : ''}" onclick="toggleCat('${k}')">${label} ${cnt[k]||0}</button>`
-      ).join('');
-    }
-
-    function cardHTML(v, idx) {
-      const rCls = idx <= 3 ? `rank top-${idx}` : 'rank';
-      let rc = '';
-      if (state.period === 'live' && v.rc) {
-        if (v.rc === 'NEW') rc = '<span class="rc rc-new">NEW</span>';
-        else if (v.rc[0] === 'U') rc = `<span class="rc rc-up">▲ ${v.rc.slice(1)}</span>`;
-        else if (v.rc[0] === 'D') rc = `<span class="rc rc-down">▼ ${v.rc.slice(1)}</span>`;
-      }
-      let mPill = '';
-      if (state.period === 'live') mPill = `🔥 ${v.hd ? '시간당' : '평균 시간당'} +${fmtNum(v.vel)}회`;
-      else if (state.period === 'daily') mPill = `📈 24시간 +${fmtNum(v.p1)}회`;
-      else if (state.period === 'weekly') mPill = `📈 7일간 +${fmtNum(v.p7)}회`;
-      else mPill = `📈 30일간 +${fmtNum(v.p30)}회`;
-
-      const badges = [
-        `<span class="pill g">${esc(GENRE_MAP[v.g] || v.g)}</span>`,
-        `<span class="pill vel">${mPill}</span>`,
-      ];
-      if (state.period === 'live' && v.hd && v.br >= 1.5) badges.push(`<span class="pill boost">🚀 ${v.br}x 급등</span>`);
-      if (v.cm >= 50 && v.cr >= 0.004) badges.push('<span class="pill talk">💬 댓글폭발</span>');
-      if (v.lk >= 500 && v.lr >= 0.045) badges.push('<span class="pill like">👍 호평</span>');
-      if (!v.kr) badges.push('<span class="pill gl">🌐 해외</span>');
-
-      const saved = state.saved.has(v.id), seen = state.seen.has(v.id);
-      return `<article class="card ${seen ? 'watched' : ''}">
-        <a class="card-link" ${linkAttrs(v)}>
-          <div class="thumb-wrap">
-            <img src="${esc(v.th)}" alt="" loading="lazy" />
-            <div class="rank-group"><span class="${rCls}">${idx}</span>${rc}</div>
-            <span class="dur">${fmtDur(v.dur)}</span>
-          </div>
-          <div class="info">
-            <h2 class="title">${esc(v.t)}</h2>
-            <div class="meta"><span class="ch">${esc(v.ch)}</span> · 조회수 ${fmtNum(v.v)}회 · ${fmtAge(v.age)}</div>
-            <div class="badges">${badges.join('')}</div>
-          </div>
-        </a>
-        <div class="footer">
-          <div>
-            <button class="f-btn ${saved ? 'saved' : ''}" onclick="toggleSave('${v.id}')">${saved ? '★ 저장됨' : '☆ 저장'}</button>
-            <button class="f-btn ${seen ? 'seen' : ''}" onclick="toggleSeen('${v.id}')">${seen ? '✓ 시청함' : '○ 안봄'}</button>
-          </div>
-          <button class="f-btn" data-ch="${esc(v.ch)}" onclick="hideCh(this)">✕ 채널 숨김</button>
+  <div id="mgrModal" class="modal-bg" onclick="if(event.target===this)closeModal('mgrModal')">
+    <div class="modal">
+      <div class="modal-head"><span>⚙️ 설정 · 취향 · 데이터 관리</span><button class="f-btn" onclick="closeModal('mgrModal')">✕</button></div>
+      <div class="modal-body">
+        <div class="sec">
+          <div class="sec-h"><span>☁️ 구글 클라우드 동기화 (선택)</span></div>
+          <div id="cloudSyncBox"><div class="sec-sub">동기화 준비 중...</div></div>
         </div>
-      </article>`;
-    }
-
-    function render() {
-      const aBtn = document.getElementById('appBtn');
-      aBtn.classList.toggle('on', state.appMode);
-      aBtn.textContent = state.appMode ? '📱 앱 열기 ON' : '🌐 웹 열기';
-      document.getElementById('savedCnt').textContent = state.saved.size;
-      const rBtn = document.getElementById('resetBtn');
-      rBtn.style.display = state.hidden.size ? 'inline-block' : 'none';
-      rBtn.textContent = `숨김해제(${state.hidden.size})`;
-      document.getElementById('filterBox').style.display = state.mode === 'saved' ? 'none' : 'block';
-
-      let items = [];
-      if (state.mode === 'saved') {
-        items = DATA.videos.filter(v => state.saved.has(v.id));
-      } else {
-        const sh = state.mode === 'shorts' ? 1 : 0;
-        const base = DATA.videos.filter(v => v.sh === sh && getMetric(v) > 0 && !state.hidden.has(v.ch));
-        renderChips(base);
-
-        const q = document.getElementById('qInput').value.trim().toLowerCase();
-        const dur = document.getElementById('durSel').value;
-        const sort = document.getElementById('sortSel').value;
-
-        items = base.filter(v => {
-          if (!state.cats.has(v.g)) return false;
-          if (state.unseenOnly && state.seen.has(v.id)) return false;
-          if (q && !(v.t.toLowerCase().includes(q) || v.ch.toLowerCase().includes(q) || v.src.toLowerCase().includes(q))) return false;
-          if (state.mode === 'long') {
-            if (dur === 's' && v.dur >= 600) return false;
-            if (dur === 'm' && (v.dur < 600 || v.dur > 1800)) return false;
-            if (dur === 'l' && v.dur <= 1800) return false;
-          }
-          return true;
-        });
-
-        items.sort((a, b) => {
-          if (sort === 'views') return b.v - a.v;
-          if (sort === 'talk') return b.cr - a.cr;
-          if (sort === 'new') return a.age - b.age;
-          return getMetric(b) - getMetric(a);
-        });
-
-        if (state.diverse) {
-          const gC = {}, sC = {}, cC = {}, picked = [];
-          const capGenre = state.cats.size >= 4;
-          for (const v of items) {
-            if ((cC[v.ch] || 0) >= 2) continue;
-            if (capGenre && (gC[v.g] || 0) >= 4) continue;
-            if (v.src.startsWith('#') && (sC[v.src] || 0) >= 3) continue;
-            picked.push(v);
-            cC[v.ch] = (cC[v.ch] || 0) + 1;
-            gC[v.g] = (gC[v.g] || 0) + 1;
-            if (v.src.startsWith('#')) sC[v.src] = (sC[v.src] || 0) + 1;
-            if (picked.length >= 60) break;
-          }
-          items = picked;
-        } else {
-          items = items.slice(0, 60);
-        }
-      }
-
-      state.currentItems = items;
-      document.getElementById('countText').textContent = `${items.length}개 영상 (${state.cats.size}/${ALL_G.length} 장르)`;
-      document.getElementById('list').innerHTML = items.length
-        ? items.map((v, i) => cardHTML(v, i + 1)).join('')
-        : '<div class="empty">조건에 맞는 영상이 없습니다.<br/>장르나 필터를 조정해 보세요.</div>';
-    }
-
-    function pickRandom() {
-      const pool = state.currentItems.filter(v => !state.seen.has(v.id));
-      const src = pool.length ? pool : state.currentItems;
-      if (!src.length) { alert('추천할 영상이 없습니다. 필터를 넓혀보세요!'); return; }
-      const v = src[Math.floor(Math.random() * src.length)];
-      document.getElementById('randBody').innerHTML = `
-        <div class="thumb-wrap" style="border-radius:10px;margin-bottom:10px">
-          <img src="${esc(v.th)}" alt="" />
-          <span class="dur">${fmtDur(v.dur)}</span>
+        <div class="sec">
+          <div class="sec-h"><span>🎨 화면 테마</span></div>
+          <div class="seg-row">
+            <button class="seg-btn" data-set-theme="dark" onclick="setTheme('dark')">🌙 다크</button>
+            <button class="seg-btn" data-set-theme="oled" onclick="setTheme('oled')">🖤 OLED</button>
+            <button class="seg-btn" data-set-theme="light" onclick="setTheme('light')">☀️ 라이트</button>
+          </div>
         </div>
-        <div style="font-size:15px;font-weight:800;line-height:1.38;margin-bottom:5px">${esc(v.t)}</div>
-        <div class="meta">${esc(v.ch)} · ${esc(GENRE_MAP[v.g]||v.g)} · 조회수 ${fmtNum(v.v)}회</div>
-        <div class="modal-btns">
-          <a class="m-act go" ${linkAttrs(v)}>▶ 유튜브로 보기</a>
-          <button class="m-act re" onclick="pickRandom()">🎲 다시 뽑기</button>
-        </div>`;
-      document.getElementById('randModal').classList.add('open');
-    }
-    function closeModal() { document.getElementById('randModal').classList.remove('open'); }
+        <div class="sec">
+          <div class="sec-h"><span>🔤 글자 크기</span></div>
+          <div class="seg-row">
+            <button class="seg-btn" data-set-font="sm" onclick="setFont('sm')">작게</button>
+            <button class="seg-btn" data-set-font="md" onclick="setFont('md')">보통</button>
+            <button class="seg-btn" data-set-font="lg" onclick="setFont('lg')">크게</button>
+          </div>
+        </div>
+        <div class="sec"><div class="sec-h"><span>📊 내 시청 취향 TOP 5</span></div><div id="statBox"></div></div>
+        <div class="sec"><div class="sec-h"><span>⭐ 단골 채널 (<span id="favCnt">0</span>)</span></div><div id="favList" class="item-list"></div></div>
+        <div class="sec">
+          <div class="sec-h"><span>🚫 숨긴 채널 (<span id="hidCnt">0</span>)</span><button class="sm-btn danger" onclick="clearAllHidden()">전체 복구</button></div>
+          <div id="hidList" class="item-list"></div>
+        </div>
+        <div class="sec">
+          <div class="sec-h"><span>🔇 차단 키워드 (<span id="kwCnt">0</span>)</span></div>
+          <div class="kw-form">
+            <input id="kwInput" class="search-input" type="text" placeholder="차단할 단어 입력 (예: 스포, 속보)" onkeydown="if(event.key==='Enter')addKw()" />
+            <button class="sm-btn pri" onclick="addKw()">추가</button>
+          </div>
+          <div id="kwList" class="kw-tags"></div>
+        </div>
+        <div class="sec">
+          <div class="sec-h"><span>🔄 기기 간 설정 백업 / 불러오기</span></div>
+          <div style="display:flex;gap:6px">
+            <button class="sm-btn pri" onclick="exportBackup()">📋 설정 코드 복사</button>
+            <button class="sm-btn" onclick="importBackup()">📥 불러오기</button>
+          </div>
+          <textarea id="syncBox" class="sync-box" placeholder="다른 기기에서 복사한 코드를 붙여넣고 불러오기를 누르세요."></textarea>
+        </div>
+        <div class="sec"><div class="sec-h"><span>👁 시청 기록</span><button class="sm-btn danger" onclick="clearSeen()">초기화</button></div></div>
+      </div>
+    </div>
+  </div>
 
-    render();
-  </script>
+  <script>window.DATA = __DATA_JSON__;</script>
+  <script src="app.js?v=3"></script>
+  <script type="module" src="sync.js?v=1"></script>
 </body>
 </html>
