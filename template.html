@@ -7,29 +7,30 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <link rel="preconnect" href="https://accounts.google.com" />
   <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+  <script src="https://accounts.google.com/gsi/client" async></script>
   <title>나만의 유튜브 인급동</title>
-  <link rel="stylesheet" href="style.css?v=4" />
+  <link rel="stylesheet" href="style.css?v=5" />
 </head>
 <body>
   <header>
     <div class="top-row">
       <h1><span>●</span> 실시간 인급동</h1>
       <div class="top-actions">
-        <button id="appBtn" class="mini-btn" onclick="toggleAppMode()">📱 앱</button>
-        <button class="mini-btn dice" onclick="pickRandom()">🎲 뽑기</button>
-        <button id="mgrBtn" class="mini-btn" onclick="openMgr()">⚙️ 관리</button>
+        <button id="appBtn" class="mini-btn" type="button" onclick="toggleAppMode()">📱 앱</button>
+        <button class="mini-btn dice" type="button" onclick="pickRandom()">🎲 뽑기</button>
+        <button id="mgrBtn" class="mini-btn" type="button" onclick="openMgr()">⚙️ 관리</button>
       </div>
     </div>
     <div class="period-bar">
-      <button class="p-btn active" data-p="live" onclick="setPeriod('live')">⚡ 실시간</button>
-      <button class="p-btn" data-p="daily" onclick="setPeriod('daily')">📅 일간</button>
-      <button class="p-btn" data-p="weekly" onclick="setPeriod('weekly')">📆 주간</button>
-      <button class="p-btn" data-p="monthly" onclick="setPeriod('monthly')">🗓️ 월간</button>
+      <button class="p-btn active" type="button" data-p="live" onclick="setPeriod('live')">⚡ 실시간</button>
+      <button class="p-btn" type="button" data-p="daily" onclick="setPeriod('daily')">📅 일간</button>
+      <button class="p-btn" type="button" data-p="weekly" onclick="setPeriod('weekly')">📆 주간</button>
+      <button class="p-btn" type="button" data-p="monthly" onclick="setPeriod('monthly')">🗓️ 월간</button>
     </div>
     <div class="mode-tabs">
-      <button class="m-btn active" data-m="long" onclick="setMode('long')">🎬 롱폼</button>
-      <button class="m-btn" data-m="shorts" onclick="setMode('shorts')">⚡ 쇼츠</button>
-      <button class="m-btn" data-m="saved" onclick="setMode('saved')">🔖 저장함 <span id="savedCnt">0</span></button>
+      <button class="m-btn active" type="button" data-m="long" onclick="setMode('long')">🎬 롱폼</button>
+      <button class="m-btn" type="button" data-m="shorts" onclick="setMode('shorts')">⚡ 쇼츠</button>
+      <button class="m-btn" type="button" data-m="saved" onclick="setMode('saved')">🔖 저장함 <span id="savedCnt">0</span></button>
     </div>
   </header>
 
@@ -38,13 +39,13 @@
       <div class="filter-head">
         <span style="font-size:12px;font-weight:800">🎛️ 검색 · 필터</span>
         <div style="display:flex;gap:5px">
-          <button class="sm-btn" onclick="resetAllFilters()">↺ 초기화</button>
-          <button id="filterToggleBtn" class="sm-btn" onclick="toggleFilterBox()">필터 접기 ▴</button>
+          <button class="sm-btn" type="button" onclick="resetAllFilters()">↺ 초기화</button>
+          <button id="filterToggleBtn" class="sm-btn" type="button" onclick="toggleFilterBox()">필터 접기 ▴</button>
         </div>
       </div>
       <div id="filterBody">
         <div class="search-row">
-          <input id="qInput" class="search-input" type="search" placeholder="제목·채널·주제 검색 (엔터로 기록)" oninput="render()" onkeydown="if(event.key==='Enter')recordSearch()" />
+          <input id="qInput" class="search-input" type="search" placeholder="제목·채널·주제 검색 (엔터로 기록)" oninput="onSearchInput()" onsearch="render()" onkeydown="if(event.key==='Enter')recordSearch()" />
         </div>
         <div id="histBar" class="h-strip" style="display:none"></div>
         <div id="trendBar" class="h-strip" style="display:none"></div>
@@ -89,17 +90,17 @@
             <option value="talk">💬 댓글폭발</option>
             <option value="like">👍 호평만</option>
           </select>
-          <button id="divBtn" class="tgl on" onclick="toggleDiv()">🎯 골고루</button>
-          <button id="unseenBtn" class="tgl" onclick="toggleUnseen()">👁 안본것만</button>
-          <button id="favOnlyBtn" class="tgl fav" onclick="toggleFavOnly()">⭐ 단골만</button>
-          <button id="viewBtn" class="tgl" onclick="cycleView()">▦ 카드</button>
+          <button id="divBtn" class="tgl on" type="button" onclick="toggleDiv()">🎯 골고루</button>
+          <button id="unseenBtn" class="tgl" type="button" onclick="toggleUnseen()">👁 안본것만</button>
+          <button id="favOnlyBtn" class="tgl fav" type="button" onclick="toggleFavOnly()">⭐ 단골만</button>
+          <button id="viewBtn" class="tgl" type="button" onclick="cycleView()">▦ 카드</button>
         </div>
       </div>
     </div>
 
     <div id="savedBar" class="saved-bar">
       <a id="playAllBtn" class="play-all" href="#" target="_blank" rel="noopener">▶ 저장함 연속 재생</a>
-      <button class="sm-btn danger" onclick="clearWatchedSaved()">🧹 시청완료 비우기</button>
+      <button class="sm-btn danger" type="button" onclick="clearWatchedSaved()">🧹 시청완료 비우기</button>
     </div>
 
     <div class="status-line">
@@ -109,16 +110,16 @@
     <div id="list" class="list"></div>
   </div>
 
-  <button id="topFab" class="top-fab" onclick="scrollTo({top:0,behavior:'smooth'})">↑</button>
-  <div id="toast" class="toast"><span id="toastMsg"></span><button id="toastUndo" style="display:none">실행 취소</button></div>
+  <button id="topFab" class="top-fab" type="button" onclick="scrollToTop()" aria-label="맨 위로 이동">↑</button>
+  <div id="toast" class="toast"><span id="toastMsg"></span><button id="toastUndo" type="button" style="display:none">실행 취소</button></div>
 
   <div id="randModal" class="modal-bg" onclick="if(event.target===this)closeModal('randModal')">
-    <div class="modal"><div class="modal-head"><span>🎲 오늘의 추천 영상</span><button class="f-btn" onclick="closeModal('randModal')">✕</button></div><div id="randBody" class="modal-body"></div></div>
+    <div class="modal"><div class="modal-head"><span>🎲 오늘의 추천 영상</span><button class="f-btn" type="button" onclick="closeModal('randModal')">✕</button></div><div id="randBody" class="modal-body"></div></div>
   </div>
 
   <div id="previewModal" class="modal-bg" onclick="if(event.target===this)closePreview()">
     <div class="modal">
-      <div class="modal-head"><span id="previewTitle">미리보기</span><button class="f-btn" onclick="closePreview()">✕</button></div>
+      <div class="modal-head"><span id="previewTitle">미리보기</span><button class="f-btn" type="button" onclick="closePreview()">✕</button></div>
       <div class="modal-body">
         <div class="embed-box"><iframe id="previewFrame" allow="autoplay; encrypted-media; picture-in-picture" allowfullscreen></iframe></div>
         <div id="previewExtWrap" class="modal-btns"></div>
@@ -127,25 +128,25 @@
   </div>
 
   <div id="actionModal" class="modal-bg" onclick="if(event.target===this)closeModal('actionModal')">
-    <div class="modal"><div class="modal-head"><span id="actionTitle">메뉴</span><button class="f-btn" onclick="closeModal('actionModal')">✕</button></div><div id="actionBody" class="modal-body"></div></div>
+    <div class="modal"><div class="modal-head"><span id="actionTitle">메뉴</span><button class="f-btn" type="button" onclick="closeModal('actionModal')">✕</button></div><div id="actionBody" class="modal-body"></div></div>
   </div>
 
   <div id="thumbModal" class="modal-bg" onclick="if(event.target===this)closeModal('thumbModal')">
     <div class="modal">
-      <div class="modal-head"><span id="thumbTitle">썸네일</span><button class="f-btn" onclick="closeModal('thumbModal')">✕</button></div>
+      <div class="modal-head"><span id="thumbTitle">썸네일</span><button class="f-btn" type="button" onclick="closeModal('thumbModal')">✕</button></div>
       <div class="modal-body"><img id="thumbImg" style="width:100%;border-radius:10px;display:block" alt="" /></div>
     </div>
   </div>
 
   <div id="mgrModal" class="modal-bg" onclick="if(event.target===this)closeModal('mgrModal')">
     <div class="modal">
-      <div class="modal-head"><span>⚙️ 설정 · 취향 · 데이터 관리</span><button class="f-btn" onclick="closeModal('mgrModal')">✕</button></div>
+      <div class="modal-head"><span>⚙️ 설정 · 취향 · 데이터 관리</span><button class="f-btn" type="button" onclick="closeModal('mgrModal')">✕</button></div>
       <div class="modal-body">
         <div class="sec">
           <div class="sec-h"><span>🔑 로그인 · 내 설정 저장</span></div>
           <div id="cloudSyncBox">
             <div class="sec-sub">구글 계정으로 로그인하면 숨긴 채널·저장함·설정이 저장되어 다른 기기나 시크릿모드에서도 그대로 이어 쓸 수 있어요.</div>
-            <button type="button" onclick="cloudLogin()" style="width:100%;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-radius:10px;border:1px solid #dadce0;background:#ffffff;color:#1f1f1f;font-size:13px;font-weight:800;cursor:pointer;">
+            <button id="gLoginBtn" type="button" onclick="cloudLogin()" style="width:100%;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-radius:10px;border:1px solid #dadce0;background:#ffffff;color:#1f1f1f;font-size:13px;font-weight:800;cursor:pointer;">
               <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
                 <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
                 <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
@@ -159,49 +160,48 @@
         <div class="sec">
           <div class="sec-h"><span>🎨 화면 테마</span></div>
           <div class="seg-row">
-            <button class="seg-btn" data-set-theme="dark" onclick="setTheme('dark')">🌙 다크</button>
-            <button class="seg-btn" data-set-theme="oled" onclick="setTheme('oled')">🖤 OLED</button>
-            <button class="seg-btn" data-set-theme="light" onclick="setTheme('light')">☀️ 라이트</button>
+            <button class="seg-btn" type="button" data-set-theme="dark" onclick="setTheme('dark')">🌙 다크</button>
+            <button class="seg-btn" type="button" data-set-theme="oled" onclick="setTheme('oled')">🖤 OLED</button>
+            <button class="seg-btn" type="button" data-set-theme="light" onclick="setTheme('light')">☀️ 라이트</button>
           </div>
         </div>
         <div class="sec">
           <div class="sec-h"><span>🔤 글자 크기</span></div>
           <div class="seg-row">
-            <button class="seg-btn" data-set-font="sm" onclick="setFont('sm')">작게</button>
-            <button class="seg-btn" data-set-font="md" onclick="setFont('md')">보통</button>
-            <button class="seg-btn" data-set-font="lg" onclick="setFont('lg')">크게</button>
+            <button class="seg-btn" type="button" data-set-font="sm" onclick="setFont('sm')">작게</button>
+            <button class="seg-btn" type="button" data-set-font="md" onclick="setFont('md')">보통</button>
+            <button class="seg-btn" type="button" data-set-font="lg" onclick="setFont('lg')">크게</button>
           </div>
         </div>
         <div class="sec"><div class="sec-h"><span>📊 내 시청 취향 TOP 5</span></div><div id="statBox"></div></div>
         <div class="sec"><div class="sec-h"><span>⭐ 단골 채널 (<span id="favCnt">0</span>)</span></div><div id="favList" class="item-list"></div></div>
         <div class="sec">
-          <div class="sec-h"><span>🚫 숨긴 채널 (<span id="hidCnt">0</span>)</span><button class="sm-btn danger" onclick="clearAllHidden()">전체 복구</button></div>
+          <div class="sec-h"><span>🚫 숨긴 채널 (<span id="hidCnt">0</span>)</span><button class="sm-btn danger" type="button" onclick="clearAllHidden()">전체 복구</button></div>
           <div id="hidList" class="item-list"></div>
         </div>
         <div class="sec">
           <div class="sec-h"><span>🔇 차단 키워드 (<span id="kwCnt">0</span>)</span></div>
           <div class="kw-form">
             <input id="kwInput" class="search-input" type="text" placeholder="차단할 단어 입력 (예: 스포, 속보)" onkeydown="if(event.key==='Enter')addKw()" />
-            <button class="sm-btn pri" onclick="addKw()">추가</button>
+            <button class="sm-btn pri" type="button" onclick="addKw()">추가</button>
           </div>
           <div id="kwList" class="kw-tags"></div>
         </div>
         <div class="sec">
           <div class="sec-h"><span>🔄 기기 간 설정 백업 / 불러오기</span></div>
           <div style="display:flex;gap:6px">
-            <button class="sm-btn pri" onclick="exportBackup()">📋 설정 코드 복사</button>
-            <button class="sm-btn" onclick="importBackup()">📥 불러오기</button>
+            <button class="sm-btn pri" type="button" onclick="exportBackup()">📋 설정 코드 복사</button>
+            <button class="sm-btn" type="button" onclick="importBackup()">📥 불러오기</button>
           </div>
           <textarea id="syncBox" class="sync-box" placeholder="다른 기기에서 복사한 코드를 붙여넣고 불러오기를 누르세요."></textarea>
         </div>
-        <div class="sec"><div class="sec-h"><span>👁 시청 기록</span><button class="sm-btn danger" onclick="clearSeen()">초기화</button></div></div>
+        <div class="sec"><div class="sec-h"><span>👁 시청 기록</span><button class="sm-btn danger" type="button" onclick="clearSeen()">초기화</button></div></div>
       </div>
     </div>
   </div>
 
   <script>window.DATA = __DATA_JSON__;</script>
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="app.js?v=5"></script>
-  <script type="module" src="sync.js?v=5"></script>
+  <script src="app.js?v=6"></script>
+  <script type="module" src="sync.js?v=6"></script>
 </body>
 </html>
