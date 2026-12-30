@@ -1,10 +1,10 @@
 const DATA = window.DATA;
 const GENRE_MAP = Object.fromEntries(DATA.genres);
 const ALL_G = DATA.genres.map(g => g[0]);
-const EXPLORE_G = ['home','camp','inst','car','science','history','psych','book','job','craft','art','pet','nature','health','mystery','world'];
-const MAIN_G = ['sketch','variety','idol','movie','anime','food','travel','vlog','game','music','tech','economy','fashion','sports'];
+const EXPLORE_G = ['travel','tech','car','economy','science','life','nature','health','news'];
+const MAIN_G = ['variety','comedy','idol','music','movie','anime','game','food','vlog','fashion','sports'];
 const K = {
-  HIDE:'yt_hide_v2', SAVE:'yt_save_v2', SEEN:'yt_seen_v2', CAT:'yt_cat_v4',
+  HIDE:'yt_hide_v2', SAVE:'yt_save_v2', SEEN:'yt_seen_v2', CAT:'yt_cat_v5',
   APP:'yt_app_v1', KW:'yt_kw_v1', PRE:'yt_preset_v1', VIEW:'yt_view_v2',
   FAV:'yt_fav_v1', NOTE:'yt_note_v1', THEME:'yt_theme_v1', FONT:'yt_font_v1', HIST:'yt_hist_v1'
 };
@@ -27,7 +27,7 @@ const state = {
   viewMode: localStorage.getItem(K.VIEW) || 'card',
   theme: localStorage.getItem(K.THEME) || 'dark',
   font: localStorage.getItem(K.FONT) || 'md',
-  cats: new Set(loadJSON(K.CAT, ALL_G)),
+  cats: new Set(loadJSON(K.CAT, ALL_G).filter(g => ALL_G.includes(g))),
   hidden: new Set(loadJSON(K.HIDE, [])),
   favs: new Set(loadJSON(K.FAV, [])),
   saved: new Set(loadJSON(K.SAVE, [])),
@@ -38,6 +38,7 @@ const state = {
   hist: loadJSON(K.HIST, []),
   currentItems: [],
 };
+if (!state.cats.size && localStorage.getItem(K.CAT) === null) state.cats = new Set(ALL_G);
 
 const esc = s => String(s || '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtNum = n => n >= 1e8 ? (n/1e8).toFixed(1).replace(/\.0$/,'')+'억' : n >= 1e4 ? (n/1e4).toFixed(1).replace(/\.0$/,'')+'만' : n.toLocaleString();
@@ -124,7 +125,7 @@ function applyPreset(type) {
   state.cats = new Set(type==='all' ? ALL_G : type==='explore' ? EXPLORE_G : type==='main' ? MAIN_G : []);
   saveSet(K.CAT, state.cats); render();
 }
-function applyCustomPreset(idx) { const p = state.presets[idx]; if (!p) return; state.cats = new Set(p.cats); saveSet(K.CAT, state.cats); render(); }
+function applyCustomPreset(idx) { const p = state.presets[idx]; if (!p) return; state.cats = new Set(p.cats.filter(g => ALL_G.includes(g))); saveSet(K.CAT, state.cats); render(); }
 function saveCustomPreset() {
   if (!state.cats.size) { alert('먼저 장르를 1개 이상 선택해 주세요.'); return; }
   const name = prompt('현재 장르 조합 이름 (예: 밥친구, 자기전):');
@@ -269,7 +270,7 @@ function importBackup() {
     if (Array.isArray(d.f)) { state.favs = new Set(d.f); saveSet(K.FAV, state.favs); }
     if (Array.isArray(d.s)) { state.saved = new Set(d.s); saveSet(K.SAVE, state.saved); }
     if (Array.isArray(d.sn)) { state.seen = new Set(d.sn); saveSet(K.SEEN, state.seen); }
-    if (Array.isArray(d.c)) { state.cats = new Set(d.c); saveSet(K.CAT, state.cats); }
+    if (Array.isArray(d.c)) { state.cats = new Set(d.c.filter(g => ALL_G.includes(g))); saveSet(K.CAT, state.cats); }
     if (Array.isArray(d.k)) { state.blockedKw = d.k; saveJSON(K.KW, d.k); }
     if (Array.isArray(d.p)) { state.presets = d.p; saveJSON(K.PRE, d.p); }
     if (d.n && typeof d.n === 'object') { state.notes = d.n; saveJSON(K.NOTE, d.n); }
@@ -369,6 +370,7 @@ function cardHTML(v, idx) {
   const isFav = state.favs.has(v.ch), saved = state.saved.has(v.id), seen = state.seen.has(v.id), note = state.notes[v.id];
   const badges = [`<span class="pill g">${esc(GENRE_MAP[v.g]||v.g)}</span>`, `<span class="pill vel">${mPill}</span>`];
   if (isFav) badges.unshift('<span class="pill fav">⭐ 단골</span>');
+  if (v.tp) badges.push(`<span class="pill gl">#${esc(v.tp)}</span>`);
   if (state.period==='live' && v.hd && v.br >= 1.5) badges.push(`<span class="pill boost">🚀 ${v.br}x</span>`);
   if (v.cm >= 50 && v.cr >= 0.004) badges.push('<span class="pill talk">💬 댓글폭발</span>');
   if (v.lk >= 500 && v.lr >= 0.045) badges.push('<span class="pill like">👍 호평</span>');
@@ -438,7 +440,7 @@ function render() {
     const base = DATA.videos.filter(v => {
       if (v.sh !== sh || getMetric(v) <= 0 || state.hidden.has(v.ch)) return false;
       if (state.blockedKw.length) {
-        const hay = (v.t + ' ' + v.ch).toLowerCase();
+        const hay = (v.t + ' ' + v.ch + ' ' + (v.tp || '')).toLowerCase();
         if (state.blockedKw.some(kw => hay.includes(kw))) return false;
       }
       return true;
@@ -464,7 +466,7 @@ function render() {
       if (badge === 'boost' && !(v.hd && v.br >= 1.5)) return false;
       if (badge === 'talk' && !(v.cm >= 50 && v.cr >= 0.004)) return false;
       if (badge === 'like' && !(v.lk >= 500 && v.lr >= 0.045)) return false;
-      if (q && !(v.t.toLowerCase().includes(q) || v.ch.toLowerCase().includes(q) || v.src.toLowerCase().includes(q))) return false;
+      if (q && !(v.t.toLowerCase().includes(q) || v.ch.toLowerCase().includes(q) || v.src.toLowerCase().includes(q) || (v.tp || '').toLowerCase().includes(q))) return false;
       if (state.mode === 'long') {
         if (dur === 's' && v.dur >= 600) return false;
         if (dur === 'm' && (v.dur < 600 || v.dur > 1800)) return false;
@@ -481,7 +483,7 @@ function render() {
       const capG = state.cats.size >= 4;
       for (const v of items) {
         if ((cC[v.ch]||0) >= 2) continue;
-        if (capG && (gC[v.g]||0) >= 4) continue;
+        if (capG && (gC[v.g]||0) >= 5) continue;
         if (v.src.startsWith('#') && (sC[v.src]||0) >= 3) continue;
         picked.push(v);
         cC[v.ch]=(cC[v.ch]||0)+1; gC[v.g]=(gC[v.g]||0)+1;
@@ -529,7 +531,7 @@ window.addEventListener('scroll', () => {
 window.reloadStateFromStorage = () => {
   state.theme = localStorage.getItem(K.THEME) || 'dark';
   state.font = localStorage.getItem(K.FONT) || 'md';
-  state.cats = new Set(loadJSON(K.CAT, ALL_G));
+  state.cats = new Set(loadJSON(K.CAT, ALL_G).filter(g => ALL_G.includes(g)));
   state.hidden = new Set(loadJSON(K.HIDE, []));
   state.favs = new Set(loadJSON(K.FAV, []));
   state.saved = new Set(loadJSON(K.SAVE, []));
