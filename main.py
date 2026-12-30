@@ -114,7 +114,7 @@ def fetch_google_trends_kr(limit: int = 4) -> List[str]:
         return []
 
 
-def collect_candidates(lookback_hours: int = 120) -> Tuple[Dict[str, Tuple[str, Optional[str]]], List[str]]:
+def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, Optional[str]]], List[str]]:
     candidates: Dict[str, Tuple[str, Optional[str]]] = {}
 
     pop_res = requests.get(
@@ -160,7 +160,7 @@ def collect_candidates(lookback_hours: int = 120) -> Tuple[Dict[str, Tuple[str, 
             params={
                 "part": "id", "q": q, "type": "video", "regionCode": "KR",
                 "relevanceLanguage": "ko", "order": "viewCount",
-                "publishedAfter": published_after, "maxResults": 30, "key": YOUTUBE_API_KEY,
+                "publishedAfter": published_after, "maxResults": 25, "key": YOUTUBE_API_KEY,
             },
             timeout=15,
         ).json()
@@ -268,6 +268,19 @@ def calc_period_gain(
     return max(views_now - snaps[0][1], 0) if len(snaps) >= 2 else 0
 
 
+def is_high_buzz(sh: int, views: int, age_hours: float, v_vel: float, p1: int, p7: int, p30: int) -> bool:
+    """조회수 1~2만대의 저화제성 영상을 걸러내고 진짜 인기/급등 영상만 통과시킴"""
+    if sh == 1:
+        if views >= 50000:
+            return True
+        return age_hours <= 24.0 and v_vel >= 3000
+    if age_hours <= 24.0:
+        return views >= 20000 or v_vel >= 1500
+    if age_hours <= 72.0:
+        return views >= 40000 or v_vel >= 1200 or p1 >= 25000
+    return views >= 70000 or p7 >= 50000 or p30 >= 80000
+
+
 def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
     cur = conn.cursor()
     now = datetime.now(timezone.utc)
@@ -289,8 +302,6 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
             continue
 
         latest_t_str, views, likes, comments = raw_snaps[-1]
-        if views < 2000:
-            continue
         latest_dt = datetime.fromisoformat(latest_t_str)
         pub_dt = datetime.fromisoformat(pub_str.replace("Z", "+00:00"))
         age_hours = max((now - pub_dt).total_seconds() / 3600.0, 0.5)
@@ -312,6 +323,14 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
         else:
             v_vel, breakout = avg_vel, 1.0
 
+        p1 = calc_period_gain(snaps_dt, now, age_hours, views, 24.0, v_vel, has_delta) if (now - latest_dt).total_seconds() <= 48 * 3600 else 0
+        p7 = calc_period_gain(snaps_dt, now, age_hours, views, 168.0, v_vel, has_delta)
+        p30 = calc_period_gain(snaps_dt, now, age_hours, views, 720.0, v_vel, has_delta)
+        sh_flag = 1 if dur <= 180 else 0
+
+        if not is_high_buzz(sh_flag, views, age_hours, v_vel, p1, p7, p30):
+            continue
+
         e_rate = (likes + 3 * comments) / (views + 100.0)
         like_rate = likes / (views + 100.0)
         comm_rate = comments / (views + 100.0)
@@ -321,13 +340,9 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
             raw_sc = math.log1p(v_vel) + 2.5 * math.log1p(breakout) + 0.45 * (e_rate * 100.0)
             live_score = round(raw_sc / (1.0 + (age_hours / 36.0) ** 1.2), 2)
 
-        p1 = calc_period_gain(snaps_dt, now, age_hours, views, 24.0, v_vel, has_delta) if (now - latest_dt).total_seconds() <= 48 * 3600 else 0
-        p7 = calc_period_gain(snaps_dt, now, age_hours, views, 168.0, v_vel, has_delta)
-        p30 = calc_period_gain(snaps_dt, now, age_hours, views, 720.0, v_vel, has_delta)
-
         all_items.append({
             "id": vid, "t": title, "ch": ch, "th": thumb, "dur": dur,
-            "sh": 1 if dur <= 180 else 0, "kr": 1 if kr_flag == 1 else 0,
+            "sh": sh_flag, "kr": 1 if kr_flag == 1 else 0,
             "g": genre or "etc", "v": views, "lk": likes, "cm": comments,
             "vel": int(v_vel), "hd": 1 if has_delta else 0, "br": round(breakout, 2),
             "lr": round(like_rate, 4), "cr": round(comm_rate, 5),
@@ -394,7 +409,7 @@ def main() -> None:
         sys.exit(1)
     run_at = datetime.now(timezone.utc).isoformat()
     conn = init_db()
-    candidates, trend_keywords = collect_candidates(lookback_hours=120)
+    candidates, trend_keywords = collect_candidates(lookback_hours=72)
     count = fetch_and_store_snapshots(conn, candidates)
     print(f"[완료] 스냅샷 {count}개 갱신")
     videos = build_video_dataset(conn, run_at)
