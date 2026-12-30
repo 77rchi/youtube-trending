@@ -5,16 +5,54 @@ import re
 import sqlite3
 import sys
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Dict, List
+from typing import Dict, List, Optional, Tuple
 
 import requests
+
+# ==========================================================
+# 사용자 맞춤 설정 (원하는 대로 숫자를 바꿔서 쓸 수 있습니다)
+# ==========================================================
+KOREAN_ONLY = True                # True: 한국어 영상만 수집/노출 (해외 영어 영상 자동 제외)
+EXCLUDE_CATEGORIES_FROM_ALL = {"17"}  # 종합 탭에서 제외할 카테고리 ("17": 스포츠). 포함하려면 set()
+MAX_PER_CATEGORY_IN_ALL = 2       # 종합 탭에서 같은 분야(음악/게임/예능 등) 최대 노출 수
+MAX_PER_SOURCE_IN_ALL = 1         # 종합 탭에서 같은 급상승 키워드(주제) 최대 노출 수
+MAX_PER_CHANNEL = 1               # 한 탭 안에서 같은 채널 최대 노출 수
+# ==========================================================
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 DB_PATH = "youtube_trending.db"
 OUTPUT_HTML = "docs/index.html"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 KST = timezone(timedelta(hours=9))
+
+# 유튜브 공식 categoryId -> 한국어 카테고리명 매핑
+CATEGORY_NAMES = {
+    "1": "영화·애니",
+    "2": "자동차",
+    "10": "음악",
+    "15": "동물",
+    "17": "스포츠",
+    "19": "여행",
+    "20": "게임",
+    "22": "인물·블로그",
+    "23": "코미디",
+    "24": "엔터·예능",
+    "25": "뉴스·이슈",
+    "26": "노하우·스타일",
+    "27": "교육·지식",
+    "28": "과학·IT",
+}
+
+# 옛날 인급동 스타일 세부 탭 구성
+TAB_CATEGORY_GROUPS = {
+    "music": {"10"},
+    "gaming": {"20"},
+    "ent": {"1", "23", "24"},
+    "life": {"2", "15", "19", "22", "26", "27", "28"},
+    "news": {"25"},
+}
 
 
 def init_db() -> sqlite3.Connection:
@@ -29,7 +67,9 @@ def init_db() -> sqlite3.Connection:
             published_at TEXT,
             duration_sec INTEGER,
             source TEXT,
-            first_seen_at TEXT
+            first_seen_at TEXT,
+            category_id TEXT DEFAULT '0',
+            is_korean INTEGER DEFAULT 1
         )
     """)
     cur.execute("""
@@ -49,20 +89,36 @@ def init_db() -> sqlite3.Connection:
             updated_at TEXT
         )
     """)
-    cur.execute(
-        "CREATE INDEX IF NOT EXISTS idx_snap_vid_time ON snapshots(video_id, captured_at)"
-    )
+    cur.execute("""
+        CREATE TABLE IF NOT EXISTS rank_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            run_at TEXT,
+            tab TEXT,
+            video_id TEXT,
+            rank INTEGER
+        )
+    """)
+
+    # 기존 DB 자동 업그레이드 (이전 버전에서 만든 DB와 충돌 방지)
+    existing_cols = {row[1] for row in cur.execute("PRAGMA table_info(videos)").fetchall()}
+    if "category_id" not in existing_cols:
+        cur.execute("ALTER TABLE videos ADD COLUMN category_id TEXT DEFAULT '0'")
+    if "is_korean" not in existing_cols:
+        cur.execute("ALTER TABLE videos ADD COLUMN is_korean INTEGER DEFAULT 1")
+
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_snap_vid_time ON snapshots(video_id, captured_at)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_rank_tab_run ON rank_history(tab, run_at)")
     conn.commit()
     return conn
 
 
 def prune_old_data(conn: sqlite3.Connection, keep_days: int = 10) -> None:
-    """Git 저장소 비대화를 막기 위해 오래된 영상 및 스냅샷 자동 삭제"""
     cutoff = (datetime.now(timezone.utc) - timedelta(days=keep_days)).isoformat()
     cur = conn.cursor()
     cur.execute("DELETE FROM snapshots WHERE captured_at < ?", (cutoff,))
     cur.execute("DELETE FROM videos WHERE first_seen_at < ?", (cutoff,))
     cur.execute("DELETE FROM external_mentions WHERE updated_at < ?", (cutoff,))
+    cur.execute("DELETE FROM rank_history WHERE run_at < ?", (cutoff,))
     conn.commit()
     cur.execute("VACUUM")
 
@@ -75,6 +131,28 @@ def parse_iso8601_duration(duration: str) -> int:
     m = int(match.group(2) or 0)
     s = int(match.group(3) or 0)
     return h * 3600 + m * 60 + s
+
+
+def is_korean_video(snippet: Dict) -> bool:
+    """한국 시청자 대상 영상인지 판별 (해외 영어 스포츠·해외 채널 차단)"""
+    audio_lang = (snippet.get("defaultAudioLanguage") or "").lower()
+    default_lang = (snippet.get("defaultLanguage") or "").lower()
+    if audio_lang.startswith("ko") or default_lang.startswith("ko"):
+        return True
+
+    title = snippet.get("title", "")
+    channel = snippet.get("channelTitle", "")
+    desc = snippet.get("description", "")
+
+    # 제목이나 채널명에 한글이 포함된 경우
+    if re.search(r"[가-힣]", title) or re.search(r"[가-힣]", channel):
+        return True
+
+    # K-POP MV처럼 영문 제목이지만 한국어 설명이 충분히 포함된 경우
+    if len(re.findall(r"[가-힣]", desc)) >= 8:
+        return True
+
+    return False
 
 
 def fetch_google_trends_kr(limit: int = 10) -> List[str]:
@@ -94,7 +172,7 @@ def fetch_google_trends_kr(limit: int = 10) -> List[str]:
         return []
 
 
-def collect_candidate_video_ids(lookback_hours: int = 72) -> Dict[str, str]:
+def collect_candidate_video_ids(lookback_hours: int = 72) -> Tuple[Dict[str, str], List[str]]:
     candidates: Dict[str, str] = {}
 
     # 1) YouTube 한국 mostPopular 차트 (호출당 1유닛)
@@ -116,13 +194,13 @@ def collect_candidate_video_ids(lookback_hours: int = 72) -> Dict[str, str]:
     for item in pop_res.get("items", []):
         candidates[item["id"]] = "인기차트"
 
-    # 2) Google Trends 급상승 키워드 기반 최근 영상 검색
-    # 하루 4회 실행 × 회당 10개 키워드 = 일 40회 (무료 한도 내 안전하게 운영)
+    # 2) Google Trends 한국 급상승 키워드 기반 최근 영상 검색
     published_after = (
         datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
     ).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    for kw in fetch_google_trends_kr(limit=10):
+    trend_keywords = fetch_google_trends_kr(limit=10)
+    for kw in trend_keywords:
         search_res = requests.get(
             f"{BASE_URL}/search",
             params={
@@ -148,7 +226,7 @@ def collect_candidate_video_ids(lookback_hours: int = 72) -> Dict[str, str]:
             if vid and vid not in candidates:
                 candidates[vid] = f"#{kw}"
 
-    return candidates
+    return candidates, trend_keywords
 
 
 def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, str]) -> int:
@@ -193,12 +271,22 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
 
             duration_sec = parse_iso8601_duration(details.get("duration", ""))
             source = candidates.get(vid, "추적중")
+            category_id = str(snippet.get("categoryId", "0"))
+            kr_flag = 1 if is_korean_video(snippet) else 0
 
+            # 기존 영상도 category_id와 is_korean 정보를 최신화
             cur.execute(
                 """
-                INSERT OR IGNORE INTO videos
-                (video_id, title, channel_title, thumbnail, published_at, duration_sec, source, first_seen_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO videos
+                (video_id, title, channel_title, thumbnail, published_at, duration_sec, source, first_seen_at, category_id, is_korean)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(video_id) DO UPDATE SET
+                    title = excluded.title,
+                    channel_title = excluded.channel_title,
+                    thumbnail = excluded.thumbnail,
+                    duration_sec = excluded.duration_sec,
+                    category_id = excluded.category_id,
+                    is_korean = excluded.is_korean
                 """,
                 (
                     vid,
@@ -209,6 +297,8 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
                     duration_sec,
                     source,
                     now_iso,
+                    category_id,
+                    kr_flag,
                 ),
             )
             cur.execute(
@@ -230,31 +320,27 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
     return stored_count
 
 
-def calculate_trending_rank(
+def score_all_videos(
     conn: sqlite3.Connection,
-    content_type: str = "long",
     min_views: int = 5000,
-    top_n: int = 30,
     half_life_hours: float = 36.0,
 ) -> List[Dict]:
     cur = conn.cursor()
     now = datetime.now(timezone.utc)
-    results = []
+    scored: List[Dict] = []
 
     videos = cur.execute(
         """
-        SELECT video_id, title, channel_title, thumbnail, published_at, duration_sec, source
+        SELECT video_id, title, channel_title, thumbnail, published_at,
+               duration_sec, source, category_id, is_korean
         FROM videos
         """
     ).fetchall()
 
-    for vid, title, channel, thumbnail, pub_str, duration_sec, source in videos:
-        # 180초 초과 = 롱폼, 180초 이하 = 쇼츠 (0초는 라이브/예정작 제외)
+    for vid, title, channel, thumbnail, pub_str, duration_sec, source, cat_id, kr_flag in videos:
         if duration_sec == 0:
             continue
-        if content_type == "long" and duration_sec <= 180:
-            continue
-        if content_type == "shorts" and duration_sec > 180:
+        if KOREAN_ONLY and kr_flag == 0:
             continue
 
         snaps = cur.execute(
@@ -279,7 +365,7 @@ def calculate_trending_rank(
         latest_dt = datetime.fromisoformat(latest_time_str)
         age_hours = max((now - pub_dt).total_seconds() / 3600.0, 0.5)
 
-        if age_hours > 168:  # 7일 초과 영상 제외
+        if age_hours > 168:  # 7일 초과 제외
             continue
 
         avg_vel = views / age_hours
@@ -316,17 +402,14 @@ def calculate_trending_rank(
         time_decay = 1.0 + (age_hours / half_life_hours) ** 1.2
         final_score = raw_score / time_decay
 
-        url = (
-            f"https://www.youtube.com/shorts/{vid}"
-            if content_type == "shorts"
-            else f"https://youtu.be/{vid}"
-        )
+        is_shorts = duration_sec <= 180
+        cat_id_str = str(cat_id or "0")
 
-        results.append(
+        scored.append(
             {
                 "score": round(final_score, 2),
                 "video_id": vid,
-                "url": url,
+                "is_shorts": is_shorts,
                 "title": title,
                 "channel": channel,
                 "thumbnail": thumbnail,
@@ -337,11 +420,92 @@ def calculate_trending_rank(
                 "age_hours": age_hours,
                 "duration_sec": duration_sec,
                 "source": source,
+                "category_id": cat_id_str,
+                "category_name": CATEGORY_NAMES.get(cat_id_str, "기타"),
             }
         )
 
-    results.sort(key=lambda x: x["score"], reverse=True)
-    return results[:top_n]
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    return scored
+
+
+def select_diverse_videos(
+    items: List[Dict],
+    limit: int = 20,
+    max_per_category: Optional[int] = None,
+    max_per_source: Optional[int] = None,
+    max_per_channel: int = MAX_PER_CHANNEL,
+) -> List[Dict]:
+    """분야·키워드(주제)·채널 중복을 제한해 골고루 선별"""
+    selected: List[Dict] = []
+    cat_counts: Counter = Counter()
+    src_counts: Counter = Counter()
+    ch_counts: Counter = Counter()
+
+    for item in items:
+        ch = item["channel"]
+        cat = item["category_id"]
+        src = item["source"]
+
+        if max_per_channel and ch_counts[ch] >= max_per_channel:
+            continue
+        if max_per_category and cat_counts[cat] >= max_per_category:
+            continue
+        if max_per_source and src.startswith("#") and src_counts[src] >= max_per_source:
+            continue
+
+        selected.append(dict(item))
+        ch_counts[ch] += 1
+        cat_counts[cat] += 1
+        if src.startswith("#"):
+            src_counts[src] += 1
+
+        if len(selected) >= limit:
+            break
+
+    return selected
+
+
+def apply_and_save_rank_changes(
+    conn: sqlite3.Connection, tab: str, items: List[Dict], run_at: str
+) -> List[Dict]:
+    """직전 실행 순위와 비교해 NEW / ▲ / ▼ 변동 배지 계산 후 저장"""
+    cur = conn.cursor()
+    last_run_row = cur.execute(
+        "SELECT MAX(run_at) FROM rank_history WHERE tab = ?", (tab,)
+    ).fetchone()
+    last_run_at = last_run_row[0] if last_run_row else None
+
+    prev_ranks: Dict[str, int] = {}
+    if last_run_at:
+        for vid, rnk in cur.execute(
+            "SELECT video_id, rank FROM rank_history WHERE tab = ? AND run_at = ?",
+            (tab, last_run_at),
+        ).fetchall():
+            prev_ranks[vid] = rnk
+
+    for idx, item in enumerate(items, 1):
+        vid = item["video_id"]
+        if not prev_ranks:
+            item["rank_change"] = None  # 최초 실행 시 비교 대상 없음
+        elif vid not in prev_ranks:
+            item["rank_change"] = "NEW"
+        else:
+            diff = prev_ranks[vid] - idx
+            if diff > 0:
+                item["rank_change"] = f"UP:{diff}"
+            elif diff < 0:
+                item["rank_change"] = f"DOWN:{abs(diff)}"
+            else:
+                item["rank_change"] = "SAME"
+
+        cur.execute(
+            "INSERT INTO rank_history (run_at, tab, video_id, rank) VALUES (?, ?, ?, ?)",
+            (run_at, tab, vid, idx),
+        )
+
+    conn.commit()
+    return items
 
 
 def format_kr_number(n: int) -> str:
@@ -367,293 +531,73 @@ def format_age(hours: float) -> str:
     return f"{int(hours // 24)}일 전"
 
 
+def render_rank_change_badge(rc: Optional[str]) -> str:
+    if not rc:
+        return ""
+    if rc == "NEW":
+        return '<span class="rc rc-new">NEW</span>'
+    if rc.startswith("UP:"):
+        return f'<span class="rc rc-up">▲ {rc.split(":")[1]}</span>'
+    if rc.startswith("DOWN:"):
+        return f'<span class="rc rc-down">▼ {rc.split(":")[1]}</span>'
+    return '<span class="rc rc-same">-</span>'
+
+
 def render_cards(items: List[Dict]) -> str:
     if not items:
-        return '<div class="empty">아직 집계된 영상이 없습니다. 잠시 후 다시 확인해 주세요.</div>'
+        return '<div class="empty">해당 분야에 집계된 한국어 급상승 영상이 아직 없습니다.</div>'
 
     cards = []
     for idx, item in enumerate(items, 1):
         rank_cls = f"rank top-{idx}" if idx <= 3 else "rank"
         vel_label = "시간당" if item["has_delta"] else "평균 시간당"
         vel_text = f"🔥 {vel_label} +{format_kr_number(item['v_vel_per_hr'])}회"
+        is_shorts_js = "true" if item["is_shorts"] else "false"
+        fallback_url = (
+            f"https://www.youtube.com/shorts/{item['video_id']}"
+            if item["is_shorts"]
+            else f"https://www.youtube.com/watch?v={item['video_id']}"
+        )
 
-        badges = [f'<span class="pill vel">{vel_text}</span>']
+        badges = [
+            f'<span class="pill cat">{html.escape(item["category_name"])}</span>',
+            f'<span class="pill vel">{vel_text}</span>',
+        ]
         if item["has_delta"] and item["breakout"] >= 1.5:
             badges.append(f'<span class="pill boost">🚀 {item["breakout"]}x 급등</span>')
         if item["source"].startswith("#"):
             badges.append(f'<span class="pill tag">{html.escape(item["source"])}</span>')
 
+        rc_badge = render_rank_change_badge(item.get("rank_change"))
+        safe_ch = html.escape(item["channel"], quote=True)
+        safe_src = html.escape(item["source"], quote=True)
+
         card_html = f"""
-        <a class="card" href="{item['url']}" target="_blank" rel="noopener noreferrer">
-          <div class="thumb-wrap">
-            <img src="{html.escape(item['thumbnail'])}" alt="" loading="lazy" />
-            <span class="{rank_cls}">{idx}</span>
-            <span class="duration">{format_duration(item['duration_sec'])}</span>
-          </div>
-          <div class="info">
-            <h2 class="title">{html.escape(item['title'])}</h2>
-            <div class="meta">
-              <span class="channel">{html.escape(item['channel'])}</span>
-              <span>· 조회수 {format_kr_number(item['views'])}회 · {format_age(item['age_hours'])}</span>
+        <article class="card" data-channel="{safe_ch}" data-source="{safe_src}">
+          <a class="card-link" href="{fallback_url}" target="_blank" rel="noopener noreferrer"
+             onclick="return openYouTube(event, '{item['video_id']}', {is_shorts_js})">
+            <div class="thumb-wrap">
+              <img src="{html.escape(item['thumbnail'])}" alt="" loading="lazy" />
+              <div class="rank-group">
+                <span class="{rank_cls}">{idx}</span>
+                {rc_badge}
+              </div>
+              <span class="duration">{format_duration(item['duration_sec'])}</span>
             </div>
-            <div class="badges">{''.join(badges)}</div>
+            <div class="info">
+              <h2 class="title">{html.escape(item['title'])}</h2>
+              <div class="meta">
+                <span class="channel">{html.escape(item['channel'])}</span>
+                <span>· 조회수 {format_kr_number(item['views'])}회 · {format_age(item['age_hours'])}</span>
+              </div>
+              <div class="badges">{''.join(badges)}</div>
+            </div>
+          </a>
+          <div class="card-footer">
+            <button type="button" class="hide-btn" data-channel="{safe_ch}" onclick="hideChannel(this)">
+              ✕ 이 채널 숨기기
+            </button>
           </div>
-        </a>
+        </article>
         """
-        cards.append(card_html)
-    return "\n".join(cards)
-
-
-def generate_html(long_items: List[Dict], shorts_items: List[Dict]) -> None:
-    os.makedirs(os.path.dirname(OUTPUT_HTML), exist_ok=True)
-    updated_kst = datetime.now(KST).strftime("%Y.%m.%d %H:%M KST")
-
-    template = """<!DOCTYPE html>
-<html lang="ko">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="theme-color" content="#0f0f0f" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>실시간 유튜브 인급동</title>
-  <style>
-    :root {
-      --bg: #0f0f0f;
-      --card: #1a1a1a;
-      --text: #f1f1f1;
-      --muted: #aaaaaa;
-      --accent: #ff0033;
-      --border: #2a2a2a;
-    }
-    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-    body {
-      margin: 0;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
-    }
-    header {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background: rgba(15, 15, 15, 0.94);
-      backdrop-filter: blur(10px);
-      border-bottom: 1px solid var(--border);
-      padding: 14px 16px 0;
-    }
-    .header-top {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 12px;
-    }
-    h1 {
-      margin: 0;
-      font-size: 18px;
-      font-weight: 800;
-      letter-spacing: -0.3px;
-    }
-    h1 span { color: var(--accent); }
-    .updated {
-      font-size: 11px;
-      color: var(--muted);
-    }
-    .tabs {
-      display: flex;
-      gap: 8px;
-    }
-    .tab-btn {
-      flex: 1;
-      border: none;
-      background: transparent;
-      color: var(--muted);
-      font-size: 14px;
-      font-weight: 700;
-      padding: 10px 0;
-      border-bottom: 2.5px solid transparent;
-      cursor: pointer;
-    }
-    .tab-btn.active {
-      color: var(--text);
-      border-bottom-color: var(--accent);
-    }
-    main {
-      max-width: 680px;
-      margin: 0 auto;
-      padding: 12px 12px 48px;
-    }
-    .list { display: none; flex-direction: column; gap: 14px; }
-    .list.active { display: flex; }
-    .card {
-      display: block;
-      text-decoration: none;
-      color: inherit;
-      background: var(--card);
-      border-radius: 14px;
-      overflow: hidden;
-      border: 1px solid var(--border);
-      transition: transform 0.12s ease;
-    }
-    .card:active { transform: scale(0.985); }
-    .thumb-wrap {
-      position: relative;
-      width: 100%;
-      aspect-ratio: 16 / 9;
-      background: #000;
-      overflow: hidden;
-    }
-    .thumb-wrap img {
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      display: block;
-    }
-    .rank {
-      position: absolute;
-      top: 10px;
-      left: 10px;
-      min-width: 28px;
-      height: 28px;
-      padding: 0 7px;
-      border-radius: 8px;
-      background: rgba(0, 0, 0, 0.78);
-      color: #fff;
-      font-weight: 800;
-      font-size: 14px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-    }
-    .rank.top-1 { background: #ff0033; }
-    .rank.top-2 { background: #ff6b00; }
-    .rank.top-3 { background: #e09f00; color: #111; }
-    .duration {
-      position: absolute;
-      bottom: 8px;
-      right: 8px;
-      background: rgba(0, 0, 0, 0.82);
-      color: #fff;
-      font-size: 12px;
-      font-weight: 600;
-      padding: 2px 6px;
-      border-radius: 5px;
-    }
-    .info { padding: 12px 14px 14px; }
-    .title {
-      margin: 0 0 6px;
-      font-size: 15px;
-      line-height: 1.38;
-      font-weight: 700;
-      display: -webkit-box;
-      -webkit-line-clamp: 2;
-      -webkit-box-orient: vertical;
-      overflow: hidden;
-    }
-    .meta {
-      font-size: 12.5px;
-      color: var(--muted);
-      margin-bottom: 10px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-    .channel { color: #d8d8d8; font-weight: 600; }
-    .badges {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 6px;
-    }
-    .pill {
-      font-size: 11.5px;
-      font-weight: 700;
-      padding: 4px 8px;
-      border-radius: 999px;
-    }
-    .pill.vel {
-      background: rgba(255, 0, 51, 0.16);
-      color: #ff6b81;
-    }
-    .pill.boost {
-      background: rgba(255, 193, 7, 0.18);
-      color: #ffd43b;
-    }
-    .pill.tag {
-      background: rgba(255, 255, 255, 0.08);
-      color: #cccccc;
-    }
-    .empty {
-      text-align: center;
-      color: var(--muted);
-      padding: 48px 16px;
-      font-size: 14px;
-    }
-  </style>
-</head>
-<body>
-  <header>
-    <div class="header-top">
-      <h1><span>●</span> 실시간 인급동</h1>
-      <span class="updated">6시간 주기 · __UPDATED_AT__</span>
-    </div>
-    <div class="tabs">
-      <button class="tab-btn active" onclick="switchTab('long', this)">🎬 롱폼 (__LONG_COUNT__)</button>
-      <button class="tab-btn" onclick="switchTab('shorts', this)">⚡ 쇼츠 (__SHORTS_COUNT__)</button>
-    </div>
-  </header>
-
-  <main>
-    <section id="tab-long" class="list active">
-      __LONG_CARDS__
-    </section>
-    <section id="tab-shorts" class="list">
-      __SHORTS_CARDS__
-    </section>
-  </main>
-
-  <script>
-    function switchTab(name, btn) {
-      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
-      document.querySelectorAll('.list').forEach(el => el.classList.remove('active'));
-      btn.classList.add('active');
-      document.getElementById('tab-' + name).classList.add('active');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-    }
-  </script>
-</body>
-</html>
-"""
-
-    final_html = (
-        template.replace("__UPDATED_AT__", updated_kst)
-        .replace("__LONG_COUNT__", str(len(long_items)))
-        .replace("__SHORTS_COUNT__", str(len(shorts_items)))
-        .replace("__LONG_CARDS__", render_cards(long_items))
-        .replace("__SHORTS_CARDS__", render_cards(shorts_items))
-    )
-
-    with open(OUTPUT_HTML, "w", encoding="utf-8") as f:
-        f.write(final_html)
-
-
-def main() -> None:
-    if not YOUTUBE_API_KEY:
-        print("[오류] YOUTUBE_API_KEY 환경 변수가 설정되지 않았습니다.", file=sys.stderr)
-        sys.exit(1)
-
-    conn = init_db()
-    candidates = collect_candidate_video_ids(lookback_hours=72)
-    count = fetch_and_store_snapshots(conn, candidates)
-    print(f"[완료] 스냅샷 {count}개 영상 갱신")
-
-    long_items = calculate_trending_rank(conn, content_type="long", top_n=30)
-    shorts_items = calculate_trending_rank(conn, content_type="shorts", top_n=30)
-
-    generate_html(long_items, shorts_items)
-    prune_old_data(conn, keep_days=10)
-    conn.close()
-    print(f"[완료] HTML 생성 (롱폼 {len(long_items)}개, 쇼츠 {len(shorts_items)}개)")
-
-
-if __name__ == "__main__":
-    main()
+       
