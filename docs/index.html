@@ -1,0 +1,1232 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f0f0f" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>실시간 유튜브 인급동</title>
+  <style>
+    :root {
+      --bg: #0f0f0f;
+      --card: #1a1a1a;
+      --text: #f1f1f1;
+      --muted: #aaaaaa;
+      --accent: #ff0033;
+      --border: #2a2a2a;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif;
+    }
+    header {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(15, 15, 15, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 16px 0;
+    }
+    .header-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: -0.3px;
+    }
+    h1 span { color: var(--accent); }
+    .updated {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .tabs {
+      display: flex;
+      gap: 8px;
+    }
+    .tab-btn {
+      flex: 1;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 14px;
+      font-weight: 700;
+      padding: 10px 0;
+      border-bottom: 2.5px solid transparent;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      color: var(--text);
+      border-bottom-color: var(--accent);
+    }
+    main {
+      max-width: 680px;
+      margin: 0 auto;
+      padding: 12px 12px 48px;
+    }
+    .list { display: none; flex-direction: column; gap: 14px; }
+    .list.active { display: flex; }
+    .card {
+      display: block;
+      text-decoration: none;
+      color: inherit;
+      background: var(--card);
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      transition: transform 0.12s ease;
+    }
+    .card:active { transform: scale(0.985); }
+    .thumb-wrap {
+      position: relative;
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      overflow: hidden;
+    }
+    .thumb-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .rank {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      min-width: 28px;
+      height: 28px;
+      padding: 0 7px;
+      border-radius: 8px;
+      background: rgba(0, 0, 0, 0.78);
+      color: #fff;
+      font-weight: 800;
+      font-size: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .rank.top-1 { background: #ff0033; }
+    .rank.top-2 { background: #ff6b00; }
+    .rank.top-3 { background: #e09f00; color: #111; }
+    .duration {
+      position: absolute;
+      bottom: 8px;
+      right: 8px;
+      background: rgba(0, 0, 0, 0.82);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 6px;
+      border-radius: 5px;
+    }
+    .info { padding: 12px 14px 14px; }
+    .title {
+      margin: 0 0 6px;
+      font-size: 15px;
+      line-height: 1.38;
+      font-weight: 700;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      overflow: hidden;
+    }
+    .meta {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-bottom: 10px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .channel { color: #d8d8d8; font-weight: 600; }
+    .badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .pill {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 999px;
+    }
+    .pill.vel {
+      background: rgba(255, 0, 51, 0.16);
+      color: #ff6b81;
+    }
+    .pill.boost {
+      background: rgba(255, 193, 7, 0.18);
+      color: #ffd43b;
+    }
+    .pill.tag {
+      background: rgba(255, 255, 255, 0.08);
+      color: #cccccc;
+    }
+    .empty {
+      text-align: center;
+      color: var(--muted);
+      padding: 48px 16px;
+      font-size: 14px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-top">
+      <h1><span>●</span> 실시간 인급동</h1>
+      <span class="updated">6시간 주기 · 2026.12.30 11:10 KST</span>
+    </div>
+    <div class="tabs">
+      <button class="tab-btn active" onclick="switchTab('long', this)">🎬 롱폼 (30)</button>
+      <button class="tab-btn" onclick="switchTab('shorts', this)">⚡ 쇼츠 (30)</button>
+    </div>
+  </header>
+
+  <main>
+    <section id="tab-long" class="list active">
+      
+        <a class="card" href="https://youtu.be/Xxanjy0uPDI" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/Xxanjy0uPDI/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank top-1">1</span>
+            <span class="duration">3:19</span>
+          </div>
+          <div class="info">
+            <h2 class="title">TWS (투어스) &#x27;연애의 조건(Love Options)&#x27; Dance Practice | 원곡 : 베스티(BESTie)</h2>
+            <div class="meta">
+              <span class="channel">TWS</span>
+              <span>· 조회수 50.8만회 · 12시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +4.2만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/vPV0e4rD_Ks" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/vPV0e4rD_Ks/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank top-2">2</span>
+            <span class="duration">1:34:17</span>
+          </div>
+          <div class="info">
+            <h2 class="title">2027년 대예측  &quot; 뉴욕증시 3월 중대 고비&quot;  국가부채 달러환율-금값  #김대호박사</h2>
+            <div class="meta">
+              <span class="channel">김대호박사TV</span>
+              <span>· 조회수 4.6만회 · 3시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.5만회</span><span class="pill tag">#김대호</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/N6DPonLwjss" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/N6DPonLwjss/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank top-3">3</span>
+            <span class="duration">16:41</span>
+          </div>
+          <div class="info">
+            <h2 class="title">Anthony Davis TRADED To Warriors Reaction ,Thoughts, Rant &amp; Review!!</h2>
+            <div class="meta">
+              <span class="channel">NotYourAverageFlight</span>
+              <span>· 조회수 32.1만회 · 7시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +4.3만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/IElwe4XWiFk" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/IElwe4XWiFk/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">4</span>
+            <span class="duration">33:36</span>
+          </div>
+          <div class="info">
+            <h2 class="title">Warriors trade for Anthony Davis in massive deal, Can the Lions win the Super Bowl this year? | FTF</h2>
+            <div class="meta">
+              <span class="channel">First Things First</span>
+              <span>· 조회수 11.9만회 · 4시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.9만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/zBUkR2o17Zs" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/zBUkR2o17Zs/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">5</span>
+            <span class="duration">6:15</span>
+          </div>
+          <div class="info">
+            <h2 class="title">BREAKING: Anthony Davis To The Warriors, Draymond Green TRADED: &quot;Slap In The Face&quot; | In The Paint</h2>
+            <div class="meta">
+              <span class="channel">Touch Pass Network</span>
+              <span>· 조회수 14.9만회 · 4시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/eKVIy3ognMs" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/eKVIy3ognMs/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">6</span>
+            <span class="duration">12:09</span>
+          </div>
+          <div class="info">
+            <h2 class="title">Bobby Marks breaks down Anthony Davis&#x27; trade to Warriors 👀 + What&#x27;s next for Draymond? | NBA on ESPN</h2>
+            <div class="meta">
+              <span class="channel">NBA on ESPN</span>
+              <span>· 조회수 12.6만회 · 3시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3.6만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/hgsCXH8kqRw" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/hgsCXH8kqRw/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">7</span>
+            <span class="duration">13:28</span>
+          </div>
+          <div class="info">
+            <h2 class="title">🚨 Anthony Davis TRADED to Warriors for Draymond Green, Porzingis, Moody &amp; more | The Pat McAfee Show</h2>
+            <div class="meta">
+              <span class="channel">ESPN</span>
+              <span>· 조회수 47.6만회 · 6시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +7.2만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/ood0fEKJvO8" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/ood0fEKJvO8/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">8</span>
+            <span class="duration">8:55</span>
+          </div>
+          <div class="info">
+            <h2 class="title">Anthony Davis TRADED to the Warriors!</h2>
+            <div class="meta">
+              <span class="channel">SROS</span>
+              <span>· 조회수 27.4만회 · 7시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3.7만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/rotX6_ce50Y" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/rotX6_ce50Y/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">9</span>
+            <span class="duration">8:39:24</span>
+          </div>
+          <div class="info">
+            <h2 class="title">[속보] 제주대 총학생회장 탄핵 가결 (대법원장 탄핵 규탄 학생총회 불공정 진행 등)</h2>
+            <div class="meta">
+              <span class="channel">제주도 꾸꾸지니</span>
+              <span>· 조회수 45.2만회 · 8시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +5.5만회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/Rk5E6PNJbko" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/Rk5E6PNJbko/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">10</span>
+            <span class="duration">11:41</span>
+          </div>
+          <div class="info">
+            <h2 class="title">BREAKING: Warriors land Anthony Davis in BLOCKBUSTER trade with Wizards - Shams Charania | ESPN SC</h2>
+            <div class="meta">
+              <span class="channel">Felipe André</span>
+              <span>· 조회수 20.3만회 · 7시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.7만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/Bc6DWjpgC08" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/Bc6DWjpgC08/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">11</span>
+            <span class="duration">5:42:21</span>
+          </div>
+          <div class="info">
+            <h2 class="title">2026 충남대학교 학생총회 생중계</h2>
+            <div class="meta">
+              <span class="channel">충남대학교 총학생회</span>
+              <span>· 조회수 40.9만회 · 11시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3.6만회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/CBbQtf16Lqg" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/CBbQtf16Lqg/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">12</span>
+            <span class="duration">39:30</span>
+          </div>
+          <div class="info">
+            <h2 class="title">내 도파민 제물</h2>
+            <div class="meta">
+              <span class="channel">괴물쥐 유튜브</span>
+              <span>· 조회수 30.5만회 · 12시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.5만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/7BwX95VnEyQ" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/7BwX95VnEyQ/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">13</span>
+            <span class="duration">1:25:28</span>
+          </div>
+          <div class="info">
+            <h2 class="title">&quot;상호는 솔직히 내 밸런스는 아니지&quot;  이상호의 정글을 개무시하는 톰?!   교톰상깐CK 5판 3선으로 끝장을 보는 이상호 vs 톰 감독!</h2>
+            <div class="meta">
+              <span class="channel">이상호</span>
+              <span>· 조회수 29.9만회 · 13시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.3만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/5AlfLkM0_Ms" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/5AlfLkM0_Ms/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">14</span>
+            <span class="duration">15:56</span>
+          </div>
+          <div class="info">
+            <h2 class="title">메이플랜드, 아란으로 다시 출발합니다</h2>
+            <div class="meta">
+              <span class="channel">뜨뜨뜨뜨</span>
+              <span>· 조회수 30.7만회 · 13시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.3만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/W7xYs7D09VE" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/W7xYs7D09VE/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">15</span>
+            <span class="duration">35:57</span>
+          </div>
+          <div class="info">
+            <h2 class="title">스트리머 서버에서 *스피드런* 해버렸습니다ㅋㅋㅋ</h2>
+            <div class="meta">
+              <span class="channel">푸린</span>
+              <span>· 조회수 24.2만회 · 14시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.7만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/trTzsPrPwjQ" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/trTzsPrPwjQ/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">16</span>
+            <span class="duration">19:50</span>
+          </div>
+          <div class="info">
+            <h2 class="title">무섭다고 했더니 굳이 보여주는 게임</h2>
+            <div class="meta">
+              <span class="channel">공룡</span>
+              <span>· 조회수 20.8만회 · 17시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.2만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/d8VnD-hl9aU" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/d8VnD-hl9aU/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">17</span>
+            <span class="duration">1:01:55</span>
+          </div>
+          <div class="info">
+            <h2 class="title">크리스마스 밤에 나타난 정체불명의 스토커 (후덜덜)</h2>
+            <div class="meta">
+              <span class="channel">수탉</span>
+              <span>· 조회수 14.1만회 · 13시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/4RJzHCtx4Oo" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/4RJzHCtx4Oo/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">18</span>
+            <span class="duration">28:06</span>
+          </div>
+          <div class="info">
+            <h2 class="title">*마크판 눈빛보내기* 잠뜰의 학교 사대천왕 격파기</h2>
+            <div class="meta">
+              <span class="channel">잠뜰 TV</span>
+              <span>· 조회수 20.4만회 · 19시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.1만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/pmQsDpiPizA" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/pmQsDpiPizA/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">19</span>
+            <span class="duration">24:38</span>
+          </div>
+          <div class="info">
+            <h2 class="title">세계최초 AP 2000+ 무한궁 애쉬</h2>
+            <div class="meta">
+              <span class="channel">텔론</span>
+              <span>· 조회수 15.7만회 · 13시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.2만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/ewQe1iwO420" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/ewQe1iwO420/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">20</span>
+            <span class="duration">1:02:09</span>
+          </div>
+          <div class="info">
+            <h2 class="title">베릴클럽 개장 [괴물컵]</h2>
+            <div class="meta">
+              <span class="channel">PAKA</span>
+              <span>· 조회수 43.6만회 · 17시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.5만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/y3oxzop3yDw" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/y3oxzop3yDw/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">21</span>
+            <span class="duration">19:05</span>
+          </div>
+          <div class="info">
+            <h2 class="title">&#x27;혈맹&#x27; 쿠바 공습당했는데 김정은이 &#x27;웃는&#x27; 이유 (ft. 이일규 전 쿠바 주재 북한대사관 정무참사) / 파고파고 / 비디오머그</h2>
+            <div class="meta">
+              <span class="channel">비디오머그 - VIDEOMUG</span>
+              <span>· 조회수 24.9만회 · 16시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.5만회</span><span class="pill tag">#김정은</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/I1l5vvRhLb4" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/I1l5vvRhLb4/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">22</span>
+            <span class="duration">35:17</span>
+          </div>
+          <div class="info">
+            <h2 class="title">사과해요 나한테</h2>
+            <div class="meta">
+              <span class="channel">동수칸TV</span>
+              <span>· 조회수 28.2만회 · 16시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.7만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/bukxkv7Gndw" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/bukxkv7Gndw/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">23</span>
+            <span class="duration">14:47</span>
+          </div>
+          <div class="info">
+            <h2 class="title">로블록스가 이래도 되는 거임?</h2>
+            <div class="meta">
+              <span class="channel">김재원의 즐거운 세상</span>
+              <span>· 조회수 40.4만회 · 19시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.1만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/BIJLwg_fqCI" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/BIJLwg_fqCI/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">24</span>
+            <span class="duration">15:09</span>
+          </div>
+          <div class="info">
+            <h2 class="title">트럼프, 베네수엘라, 이란, 그 다음은 쿠바, 우린 이미 다 알고 있지 않았나? 왜 공산주의자들만 발작하는 지 모르겠네? ㅣ서정욱TV</h2>
+            <div class="meta">
+              <span class="channel">서정욱TV</span>
+              <span>· 조회수 23만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +9,492회</span><span class="pill tag">#이란</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/-3DJJhD4iU4" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/-3DJJhD4iU4/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">25</span>
+            <span class="duration">16:44</span>
+          </div>
+          <div class="info">
+            <h2 class="title">고트둘둘 자본주의 메카닉 완성</h2>
+            <div class="meta">
+              <span class="channel">타튜브 TATUBE</span>
+              <span>· 조회수 26.9만회 · 17시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.6만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/UpZAsIhmaPI" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/UpZAsIhmaPI/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">26</span>
+            <span class="duration">8:46:06</span>
+          </div>
+          <div class="info">
+            <h2 class="title">[경북대학교 총학생회 LIVE] 경북대학교 학생총회</h2>
+            <div class="meta">
+              <span class="channel">경북대학교 총학생회</span>
+              <span>· 조회수 32.4만회 · 20시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.6만회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/o6Mq6QjC0zM" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/o6Mq6QjC0zM/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">27</span>
+            <span class="duration">18:42</span>
+          </div>
+          <div class="info">
+            <h2 class="title">리니지M / 거봐요 제가 유일검 이상하다고 했잖아요 이제 다 죽었습니다</h2>
+            <div class="meta">
+              <span class="channel">빅보스</span>
+              <span>· 조회수 42.8만회 · 21시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2만회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/Qi5ycH5VmdE" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/Qi5ycH5VmdE/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">28</span>
+            <span class="duration">4:28</span>
+          </div>
+          <div class="info">
+            <h2 class="title">[MV] Parc Jae Jung(박재정) _ While Not(아니면서)</h2>
+            <div class="meta">
+              <span class="channel">1theK (원더케이)</span>
+              <span>· 조회수 5.4만회 · 17시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3,128회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/rlmDU562u9I" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/rlmDU562u9I/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">29</span>
+            <span class="duration">17:05</span>
+          </div>
+          <div class="info">
+            <h2 class="title">오물단과 함께하는 100억 부캐 새로 하나 또 팠습니다【100억 팔라딘 1화】</h2>
+            <div class="meta">
+              <span class="channel">수찬 Suchan</span>
+              <span>· 조회수 11.7만회 · 17시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +6,602회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://youtu.be/CMnSypIAVKA" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/CMnSypIAVKA/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">30</span>
+            <span class="duration">4:27</span>
+          </div>
+          <div class="info">
+            <h2 class="title">While Not</h2>
+            <div class="meta">
+              <span class="channel">Parc Jae Jung - Topic</span>
+              <span>· 조회수 4.2만회 · 17시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2,469회</span></div>
+          </div>
+        </a>
+        
+    </section>
+    <section id="tab-shorts" class="list">
+      
+        <a class="card" href="https://www.youtube.com/shorts/4Fvc6jglsDw" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/4Fvc6jglsDw/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank top-1">1</span>
+            <span class="duration">1:36</span>
+          </div>
+          <div class="info">
+            <h2 class="title">ANTHONY DAVIS TO THE WARRIORS REACTION</h2>
+            <div class="meta">
+              <span class="channel">Andrew Fenichel</span>
+              <span>· 조회수 22.2만회 · 7시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3.2만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/ysy6EfcPlP0" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/ysy6EfcPlP0/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank top-2">2</span>
+            <span class="duration">1:54</span>
+          </div>
+          <div class="info">
+            <h2 class="title">Yaxel Lendeborg heartbroken after Warriors trade Draymond for Anthony Davis 💔</h2>
+            <div class="meta">
+              <span class="channel">Chaz NBA</span>
+              <span>· 조회수 21.1만회 · 6시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3.3만회</span><span class="pill tag">#anthony davis</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/KQU3OroLOB8" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/KQU3OroLOB8/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank top-3">3</span>
+            <span class="duration">1:59</span>
+          </div>
+          <div class="info">
+            <h2 class="title">트럼프의 다음 타깃은?...평양에서 쿠바 지켜본 김정은 반응 [자막뉴스] / YTN</h2>
+            <div class="meta">
+              <span class="channel"> YTN</span>
+              <span>· 조회수 22.4만회 · 18시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.2만회</span><span class="pill tag">#김정은</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/hp1WDxH3hQk" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/hp1WDxH3hQk/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">4</span>
+            <span class="duration">1:05</span>
+          </div>
+          <div class="info">
+            <h2 class="title">긴급속보 트럼프 ‘쿠바’ 공격 성공 김정은 난리났다</h2>
+            <div class="meta">
+              <span class="channel">에스더의 저녁tv</span>
+              <span>· 조회수 31.9만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +8,133회</span><span class="pill tag">#김정은</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/Am4-OdC-KUQ" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/Am4-OdC-KUQ/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">5</span>
+            <span class="duration">1:23</span>
+          </div>
+          <div class="info">
+            <h2 class="title">“우리 민이 고쳐 주세요” 오윤아가 아들을 위해 기도하다 바꾼 한마디 #간증 #기도</h2>
+            <div class="meta">
+              <span class="channel">문득, 은혜</span>
+              <span>· 조회수 15.5만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +6,173회</span><span class="pill tag">#오윤아</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/p2SSl_SPt1I" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/p2SSl_SPt1I/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">6</span>
+            <span class="duration">3:00</span>
+          </div>
+          <div class="info">
+            <h2 class="title">Hide Me</h2>
+            <div class="meta">
+              <span class="channel">Kim Gyeol - Topic</span>
+              <span>· 조회수 1.1만회 · 17시간 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +625회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/O4GNPMeSfdg" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/O4GNPMeSfdg/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">7</span>
+            <span class="duration">2:36</span>
+          </div>
+          <div class="info">
+            <h2 class="title">쿠바 &#x27;항전 의지&#x27;..이란·러시아도 &quot;침략&quot; / SBS 8뉴스</h2>
+            <div class="meta">
+              <span class="channel">SBS 뉴스</span>
+              <span>· 조회수 146.6만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3.8만회</span><span class="pill tag">#이란</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/YG0BmCpnl_o" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/YG0BmCpnl_o/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">8</span>
+            <span class="duration">1:40</span>
+          </div>
+          <div class="info">
+            <h2 class="title">총학생회장들 31일 다시 모인다…“모든 수단 동원” / 채널A / 뉴스A</h2>
+            <div class="meta">
+              <span class="channel">채널A News</span>
+              <span>· 조회수 81.7만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2.1만회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/C7vZnP-70Pw" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/C7vZnP-70Pw/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">9</span>
+            <span class="duration">1:52</span>
+          </div>
+          <div class="info">
+            <h2 class="title">스키장에 수천 명 빼곡히…한가운데 北 김정은 / 채널A / 뉴스A</h2>
+            <div class="meta">
+              <span class="channel">채널A News</span>
+              <span>· 조회수 42만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.1만회</span><span class="pill tag">#김정은</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/N4CvGpCzZJY" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/N4CvGpCzZJY/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">10</span>
+            <span class="duration">0:56</span>
+          </div>
+          <div class="info">
+            <h2 class="title">부산대 총학생회장이 자기소개도 하기 전에 박수받은 이유</h2>
+            <div class="meta">
+              <span class="channel">필름순삭</span>
+              <span>· 조회수 33.3만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +7,902회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/shONYSizlnQ" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/shONYSizlnQ/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">11</span>
+            <span class="duration">0:31</span>
+          </div>
+          <div class="info">
+            <h2 class="title">[1차 티저] 딸을 잃은 날, 나도 죽었어 [금지된 여자] | KBS 방송</h2>
+            <div class="meta">
+              <span class="channel">KBS Drama</span>
+              <span>· 조회수 3.7만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1,364회</span><span class="pill tag">#오윤아</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/L6Ysy8KfZBI" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/L6Ysy8KfZBI/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">12</span>
+            <span class="duration">2:00</span>
+          </div>
+          <div class="info">
+            <h2 class="title">김정은이 보여주기 싫어하는 북한 실제 모습</h2>
+            <div class="meta">
+              <span class="channel">세신사 - 세상의신기한사실들</span>
+              <span>· 조회수 36.8만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +8,630회</span><span class="pill tag">#김정은</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/2eR_AFV1vtI" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/2eR_AFV1vtI/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">13</span>
+            <span class="duration">1:53</span>
+          </div>
+          <div class="info">
+            <h2 class="title">빌런 피디 길들이는 동구 민희 민자, 송혜교 설현 공유 이하늬 차승원 &quot;지금명장면&quot; #shorts</h2>
+            <div class="meta">
+              <span class="channel">지금</span>
+              <span>· 조회수 17.6만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +4,495회</span><span class="pill tag">#동구</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/DkrijMgACL4" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/DkrijMgACL4/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">14</span>
+            <span class="duration">2:35</span>
+          </div>
+          <div class="info">
+            <h2 class="title">트럼프, 이란전 뺨맞고 쿠바 쳤다…새벽 &#x27;기습 폭격&#x27; / JTBC 뉴스룸</h2>
+            <div class="meta">
+              <span class="channel">JTBC News</span>
+              <span>· 조회수 12.5만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3,121회</span><span class="pill tag">#이란</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/V-ACYoaIx7I" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/V-ACYoaIx7I/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">15</span>
+            <span class="duration">0:08</span>
+          </div>
+          <div class="info">
+            <h2 class="title">부산대 총학생회장 스윗한 카리스마 #shorts #부산대 #해외반응 #kdrama #한국아이돌</h2>
+            <div class="meta">
+              <span class="channel">각자도생</span>
+              <span>· 조회수 47.1만회 · 2일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +9,672회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/0CRTMIVGmNo" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/0CRTMIVGmNo/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">16</span>
+            <span class="duration">1:52</span>
+          </div>
+          <div class="info">
+            <h2 class="title">돈벼락 맞고 한껏 나대고 싶은 동구와 민희 #천천히강렬하게 #넷플릭스 #드라마쇼츠</h2>
+            <div class="meta">
+              <span class="channel">한입만봐</span>
+              <span>· 조회수 18만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +4,205회</span><span class="pill tag">#동구</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/MVjm1Mpib5Q" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/MVjm1Mpib5Q/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">17</span>
+            <span class="duration">0:57</span>
+          </div>
+          <div class="info">
+            <h2 class="title">전쟁 뚫고 한국 온 이란 며느리에게 한국 시어머니가 건넨 첫마디 #감동 #외국인반응</h2>
+            <div class="meta">
+              <span class="channel">한국의 창</span>
+              <span>· 조회수 10.9만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +2,527회</span><span class="pill tag">#이란</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/DkkHdcGfxkI" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/DkkHdcGfxkI/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">18</span>
+            <span class="duration">0:32</span>
+          </div>
+          <div class="info">
+            <h2 class="title">&quot;정말 비겁하다&quot; 총학 출신 의원들 때린 이현종</h2>
+            <div class="meta">
+              <span class="channel">정치스크랩</span>
+              <span>· 조회수 30.6만회 · 2일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +5,870회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/mkngfNXWBQI" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/mkngfNXWBQI/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">19</span>
+            <span class="duration">0:38</span>
+          </div>
+          <div class="info">
+            <h2 class="title">제주대 학생총회 개최‥총학생회장 탄핵 결정</h2>
+            <div class="meta">
+              <span class="channel">제주MBC NEWS</span>
+              <span>· 조회수 52.3만회 · 2일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1만회</span><span class="pill tag">#총학생회</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/x-PLaJ-A_AU" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/x-PLaJ-A_AU/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">20</span>
+            <span class="duration">0:54</span>
+          </div>
+          <div class="info">
+            <h2 class="title">2027 GMC Sierra HD Duramax 8.3L | How Much Does a Diesel Fill-Up Cost?</h2>
+            <div class="meta">
+              <span class="channel">Dave Sinclair Buick GMC</span>
+              <span>· 조회수 1.7만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +512회</span><span class="pill tag">#경유</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/CFW86JkwlkY" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/CFW86JkwlkY/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">21</span>
+            <span class="duration">0:39</span>
+          </div>
+          <div class="info">
+            <h2 class="title">김정은한테 시비 건 바이크 진상 딸깍 한 번에 참교육당했다</h2>
+            <div class="meta">
+              <span class="channel">드라마털기</span>
+              <span>· 조회수 16.2만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +3,473회</span><span class="pill tag">#김정은</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/jVx__lfd3vM" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/jVx__lfd3vM/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">22</span>
+            <span class="duration">0:54</span>
+          </div>
+          <div class="info">
+            <h2 class="title">국군에 김정은 심기보좌라니 김민석 총리 격노 일침 #김민석 #박충권 #국군모독 #대정부질문 #국회질의 #shorts</h2>
+            <div class="meta">
+              <span class="channel">체어워먼</span>
+              <span>· 조회수 29.5만회 · 2일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +4,641회</span><span class="pill tag">#김정은</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/CdT-vrCRZ1E" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/CdT-vrCRZ1E/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">23</span>
+            <span class="duration">2:08</span>
+          </div>
+          <div class="info">
+            <h2 class="title">2027년 오르는 종목  재테크 대예측  #김대호박사</h2>
+            <div class="meta">
+              <span class="channel">김대호박사TV</span>
+              <span>· 조회수 2.5만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +664회</span><span class="pill tag">#김대호</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/_Vc4j8q7cLo" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/_Vc4j8q7cLo/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">24</span>
+            <span class="duration">1:47</span>
+          </div>
+          <div class="info">
+            <h2 class="title">티볼리 디젤 18년식12만키로/주행중 시동꺼짐?/첫 방문해주셨는데/엔진오일이 구리스같아요/엔진사망 #티볼리 #엔진 #엔진오일 #교환주기 #사망 #고착 #리빌드 #엔진고착 #구리스</h2>
+            <div class="meta">
+              <span class="channel">제일카프라자(병천)</span>
+              <span>· 조회수 4.3만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +929회</span><span class="pill tag">#경유</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/UydwIcc7B_8" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/UydwIcc7B_8/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">25</span>
+            <span class="duration">0:36</span>
+          </div>
+          <div class="info">
+            <h2 class="title">잔뜩 삐친 공유를 한마디로 녹인 송혜교</h2>
+            <div class="meta">
+              <span class="channel">숏봤네</span>
+              <span>· 조회수 54.9만회 · 2일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +9,109회</span><span class="pill tag">#동구</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/WT6ARs282eA" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/WT6ARs282eA/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">26</span>
+            <span class="duration">0:46</span>
+          </div>
+          <div class="info">
+            <h2 class="title">김대호 건드렸다가 본전도 못 찾은 강지영 #강지영 #김대호</h2>
+            <div class="meta">
+              <span class="channel">어테엔션</span>
+              <span>· 조회수 2.3만회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +577회</span><span class="pill tag">#김대호</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/bjuhNrg0GG8" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/bjuhNrg0GG8/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">27</span>
+            <span class="duration">2:57</span>
+          </div>
+          <div class="info">
+            <h2 class="title">맨날 동구에게 쳐발리는 진철 #천천히강렬하게 #넷플릭스 #드라마쇼츠</h2>
+            <div class="meta">
+              <span class="channel">한입만봐</span>
+              <span>· 조회수 128.2만회 · 2일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +1.9만회</span><span class="pill tag">#동구</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/GT5OyH9qKnE" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/GT5OyH9qKnE/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">28</span>
+            <span class="duration">1:03</span>
+          </div>
+          <div class="info">
+            <h2 class="title">자수 앞둔 스승을 손절하려던 동구의 최후 #천천히강렬하게 #넷플릭스시리즈</h2>
+            <div class="meta">
+              <span class="channel">따따무비</span>
+              <span>· 조회수 45.7만회 · 2일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +7,497회</span><span class="pill tag">#동구</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/xcKdUZgMAOg" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/xcKdUZgMAOg/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">29</span>
+            <span class="duration">0:47</span>
+          </div>
+          <div class="info">
+            <h2 class="title">Diesel schon das fünfte Jahr teurer als Benzin</h2>
+            <div class="meta">
+              <span class="channel">Kronen Zeitung</span>
+              <span>· 조회수 6,017회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +166회</span><span class="pill tag">#경유</span></div>
+          </div>
+        </a>
+        
+
+        <a class="card" href="https://www.youtube.com/shorts/0_fyNp-dVO4" target="_blank" rel="noopener noreferrer">
+          <div class="thumb-wrap">
+            <img src="https://i.ytimg.com/vi/0_fyNp-dVO4/hqdefault.jpg" alt="" loading="lazy" />
+            <span class="rank">30</span>
+            <span class="duration">0:54</span>
+          </div>
+          <div class="info">
+            <h2 class="title">최대산유국 미국의 기름값이 폭등한 이유</h2>
+            <div class="meta">
+              <span class="channel">요즘스토리</span>
+              <span>· 조회수 6,237회 · 1일 전</span>
+            </div>
+            <div class="badges"><span class="pill vel">🔥 평균 시간당 +177회</span><span class="pill tag">#경유</span></div>
+          </div>
+        </a>
+        
+    </section>
+  </main>
+
+  <script>
+    function switchTab(name, btn) {
+      document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.list').forEach(el => el.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('tab-' + name).classList.add('active');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  </script>
+</body>
+</html>
