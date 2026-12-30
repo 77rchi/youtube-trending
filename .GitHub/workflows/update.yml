@@ -1,0 +1,39 @@
+name: Update YouTube Trending
+
+on:
+  schedule:
+    # 6시간마다 실행 (UTC 0시, 6시, 12시, 18시 = KST 9시, 15시, 21시, 03시)
+    - cron: "0 */6 * * *"
+  workflow_dispatch: # GitHub Actions 탭에서 수동 즉시 실행 버튼 활성화
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-update:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Fetch trending data and generate HTML
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: python main.py
+
+      - name: Commit updated DB and HTML
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/index.html youtube_trending.db
+          git diff --staged --quiet || git commit -m "chore: update trending videos ($(date -u +'%Y-%m-%d %H:%M UTC'))"
+          git push
