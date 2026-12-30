@@ -2,7 +2,7 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-// ★ 아래 중괄호 안을 Firebase 콘솔에서 복사한 본인 설정값으로 교체하세요 ★
+
 const firebaseConfig = {
   apiKey: "AIzaSyA--dj4zNbPMGMOs8gAA9vujJwGIn1fp-4",
   authDomain: "trending-sync-679e9.firebaseapp.com",
