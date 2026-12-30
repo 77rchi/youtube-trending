@@ -7,12 +7,11 @@ from typing import Dict, List, Optional, Tuple
 
 import requests
 
-# 20개 핵심 카테고리 + 미분류 격리(etc)
 GENRES = [
     ("variety", "🎬 예능·토크", "방송예능, 웹예능, 토크쇼, 인터뷰, 연예인·크리에이터 토크 생방송(라방), 연애프로그램"),
     ("comedy", "🎭 코미디·상황극", "스케치코미디, 콩트, 패러디, 몰래카메라, 개그"),
     ("idol", "✨ 아이돌·K팝", "아이돌 그룹, 신인 아이돌, 자컨, 직캠, 컴백 무대, 안무 연습, 팬미팅"),
-    ("music", "🎵 음악·공연·연주", "뮤직비디오, 음원, 노래 커버, 콘서트·무대 라이브 공연, 밴드, 클래식·피아노·악기 연주, 플레이리스트 (일반 토크 생방송 제외)"),
+    ("music", "🎵 음악·공연·연주", "뮤직비디오, 음원, 노래 커버, 콘서트·무대 공연, 밴드, 클래식·피아노·악기 연주, 플레이리스트 (일반 토크 생방송 제외)"),
     ("movie", "🍿 영화·드라마", "영화 리뷰, 결말포함, 드라마 리뷰·해석, OTT 신작, 예고편"),
     ("anime", "🎌 애니·웹툰", "애니메이션, 만화, 웹툰 리뷰, 버튜버, 피규어, 서브컬처"),
     ("game", "🎮 게임·e스포츠", "PC·콘솔·모바일 게임, 신작 게임 리뷰·실황, e스포츠 경기"),
@@ -35,6 +34,14 @@ GENRES = [
 ALL_GENRE_KEYS = {g[0] for g in GENRES}
 _GENRE_ENUM = [g[0] for g in GENRES]
 _GENRE_GUIDE = "\n".join(f"- {k}: {label} — {desc}" for k, label, desc in GENRES)
+
+# 구버전(30개 장르) DB 데이터 자동 매핑용
+LEGACY_GENRE_MAP = {
+    "sketch": "comedy", "camp": "travel", "home": "life", "inst": "music",
+    "history": "science", "psych": "science", "book": "science",
+    "job": "life", "craft": "life", "art": "life", "pet": "nature",
+    "mystery": "news", "world": "news",
+}
 
 _YT_CAT_NAMES = {
     "1": "Film & Animation", "2": "Autos & Vehicles", "10": "Music",
@@ -61,8 +68,7 @@ _SEED_SETS = [
 
 _now_utc = datetime.now(timezone.utc)
 _slot = (_now_utc.timetuple().tm_yday * 4 + _now_utc.hour // 6) % len(_SEED_SETS)
-SEARCH_SEEDS_A = _SEED_SETS[_slot]
-SEARCH_SEEDS_B = _SEED_SETS[_slot]
+SEARCH_SEEDS = _SEED_SETS[_slot]
 
 FOREIGN_SPORTS_RE = re.compile(
     r"\b(nba|nfl|mlb|nhl|ufc|epl|premier league|champions league|"
@@ -70,9 +76,7 @@ FOREIGN_SPORTS_RE = re.compile(
     re.IGNORECASE,
 )
 
-# 관용구 오매칭 방지('새역사', '역사상', '역사적'이 역사 다큐로 빠지지 않게 제거)
 _NON_HISTORY_RE = re.compile(r"(새\s*역사|역사상|역사적|역사를\s*쓰|역사를\s*새로|역대급)")
-# 일반 토크 생방송 표현 vs 음악 공연 구분
 _TALK_LIVE_RE = re.compile(r"(\[라이브\]|특집\s*라이브|토크\s*라이브|소통\s*라이브|라방|생방송)")
 
 _TOPIC_FALLBACK = {
@@ -131,6 +135,14 @@ _RESPONSE_SCHEMA = {
 }
 
 
+def normalize_genre(g: Optional[str]) -> str:
+    if not g:
+        return "etc"
+    if g in ALL_GENRE_KEYS:
+        return g
+    return LEGACY_GENRE_MAP.get(g, "etc")
+
+
 def is_korean_video(snippet: Dict) -> bool:
     audio = (snippet.get("defaultAudioLanguage") or "").lower()
     default = (snippet.get("defaultLanguage") or "").lower()
@@ -153,13 +165,11 @@ def classify_genre_rule(snippet: Dict, topic_urls: Optional[List[str]] = None, d
     clean_title = _NON_HISTORY_RE.sub("", raw_title)
     channel = (snippet.get("channelTitle") or "").lower()
 
-    # YouTube 자동 생성 음원 채널("- Topic")은 즉시 음악 분류
     if channel.endswith(" - topic") and cat_id == "10":
         return "music"
 
     scores: Dict[str, float] = {}
 
-    # 1) YouTube 공식 카테고리 + ML 토픽 우선 반영
     if cat_id in _CAT_FALLBACK_PRIOR:
         g, pts = _CAT_FALLBACK_PRIOR[cat_id]
         scores[g] = scores.get(g, 0.0) + pts
@@ -170,13 +180,11 @@ def classify_genre_rule(snippet: Dict, topic_urls: Optional[List[str]] = None, d
             g, pts = _TOPIC_FALLBACK[slug]
             scores[g] = scores.get(g, 0.0) + pts
 
-    # 2) 정제된 제목/채널 키워드 점수
     for g_key, kws in _FALLBACK_KW.items():
         pts = sum(6.0 for kw in kws if kw in clean_title) + sum(3.0 for kw in kws if kw in channel)
         if pts > 0:
             scores[g_key] = scores.get(g_key, 0.0) + pts
 
-    # 3) 20분 이상 일반 토크 라이브 방송은 음악 대신 예능·토크로 보정
     if cat_id != "10" and _TALK_LIVE_RE.search(raw_title) and dur_sec >= 1200:
         scores["variety"] = scores.get("variety", 0.0) + 7.0
 
@@ -210,7 +218,7 @@ def _call_gemini_batch(api_key: str, batch: List[Dict]) -> Tuple[Optional[List[D
     prompt = (
         "너는 한국 유튜브 트렌드 영상의 의미를 정밀 분류하는 AI 분류기다.\n"
         "아래 영상 목록의 제목·채널·영상길이(dur)·YouTube 공식카테고리(yt_cat)·토픽·설명을 종합해 "
-        "각 영상의 핵심 카테고리 코드(g) 1개와 핵심 화제 주제(tp)를 반환하라.\n\n"
+        "각 영상의 핵심 카테고리 코드(g) 1개와 핵심 화제 주제(tp)를 JSON 배열로 반환하라.\n\n"
         "[카테고리 목록]\n"
         f"{_GENRE_GUIDE}\n\n"
         "[핵심 판별 원칙]\n"
@@ -222,47 +230,43 @@ def _call_gemini_batch(api_key: str, batch: List[Dict]) -> Tuple[Optional[List[D
     )
 
     headers = {"x-goog-api-key": api_key, "Content-Type": "application/json"}
-    models = [
-        ("gemini-3.5-flash-lite", {}),
-        ("gemini-2.5-flash-lite", {}),
-        ("gemini-helium", {"thinkingConfig": {"thinkingLevel": "minimal"}}),
-    ]
+    models = ("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash")
 
-    for model, extra_cfg in models:
+    for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-        gen_cfg = {
-            "temperature": 0.1,
-            "responseMimeType": "application/json",
-            "responseSchema": _RESPONSE_SCHEMA,
-            **extra_cfg,
-        }
-        body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
-        try:
-            res = requests.post(url, headers=headers, json=body, timeout=40)
-            if res.status_code in (404, 400):
-                print(f"[AI 안내] {model} 스킵 (HTTP {res.status_code}): {res.text[:140]}")
-                continue
-            if res.status_code == 429:
-                print(f"[AI 경고] {model} 속도 제한(429), 3초 대기 후 재시도")
-                time.sleep(3.0)
+        for use_schema in (True, False):
+            gen_cfg: Dict = {"temperature": 0.1, "responseMimeType": "application/json"}
+            if use_schema:
+                gen_cfg["responseSchema"] = _RESPONSE_SCHEMA
+            body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": gen_cfg}
+            try:
                 res = requests.post(url, headers=headers, json=body, timeout=40)
-            if res.status_code != 200:
-                print(f"[AI 오류] {model} HTTP {res.status_code}: {res.text[:200]}")
-                continue
-            data = res.json()
-            text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
-            parsed = json.loads(text)
-            if isinstance(parsed, list):
-                return parsed, model
-        except Exception as e:
-            print(f"[AI 오류] {model} 예외: {e}")
-            continue
+                if res.status_code == 404:
+                    print(f"[AI 안내] {model} 미지원(404), 다음 모델 시도")
+                    break
+                if res.status_code == 400 and use_schema:
+                    continue
+                if res.status_code == 429:
+                    print(f"[AI 경고] {model} 속도 제한(429), 3초 대기 후 재시도")
+                    time.sleep(3.0)
+                    res = requests.post(url, headers=headers, json=body, timeout=40)
+                if res.status_code != 200:
+                    print(f"[AI 오류] {model} HTTP {res.status_code}: {res.text[:200]}")
+                    break
+                data = res.json()
+                text = data["candidates"][0]["content"]["parts"][0]["text"].strip()
+                text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)
+                parsed = json.loads(text)
+                if isinstance(parsed, list):
+                    return parsed, model
+            except Exception as e:
+                print(f"[AI 오류] {model} 예외: {e}")
+                break
 
     return None, ""
 
 
 def classify_batch_with_gemini(items: List[Dict], batch_size: int = 25, max_batches: int = 16) -> Dict[str, Tuple[str, str]]:
-    """신규/미분류 영상을 Gemini API Structured Output으로 배치 분류하여 {video_id: (genre, topic)} 반환"""
     api_key = os.getenv("GEMINI_API_KEY", "").strip()
     if not api_key:
         print("[AI 경고] GEMINI_API_KEY 환경 변수가 비어 있어 규칙 기반 폴백만 실행됩니다.")
@@ -287,9 +291,7 @@ def classify_batch_with_gemini(items: List[Dict], batch_size: int = 25, max_batc
             vid = str(row.get("id", "")).strip()
             if not vid:
                 continue
-            g = str(row.get("g", "etc")).strip()
-            if g not in ALL_GENRE_KEYS:
-                g = "etc"
+            g = normalize_genre(str(row.get("g", "etc")).strip())
             tp = re.sub(r"^[#\s]+", "", str(row.get("tp", "")).strip())[:14]
             results[vid] = (g, tp)
         if i + batch_size < len(targets):
