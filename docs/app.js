@@ -17,7 +17,7 @@ const IS_ANDROID = /Android|SamsungBrowser|SM-|Galaxy/i.test(UA)
 
 const loadBool = (k, d) => { const v = localStorage.getItem(k); return v === null ? d : v === '1'; };
 const loadJSON = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
-const saveJSON = (k, v) => localStorage.setItem(k, JSON.stringify(v));
+const saveJSON = (k, v) => { localStorage.setItem(k, JSON.stringify(v)); window.onLocalSyncChange?.(k); };
 const saveSet = (k, s) => saveJSON(k, [...s]);
 const sameSet = (s, a) => s.size === a.length && a.every(x => s.has(x));
 
@@ -62,8 +62,8 @@ function applyAppearance() {
   const mc = document.querySelector('meta[name="theme-color"]');
   if (mc) mc.content = state.theme === 'light' ? '#f4f5f7' : state.theme === 'oled' ? '#000000' : '#0f0f0f';
 }
-function setTheme(t) { state.theme = t; localStorage.setItem(K.THEME, t); applyAppearance(); renderMgr(); }
-function setFont(f) { state.font = f; localStorage.setItem(K.FONT, f); applyAppearance(); renderMgr(); }
+function setTheme(t) { state.theme = t; localStorage.setItem(K.THEME, t); window.onLocalSyncChange?.(K.THEME); applyAppearance(); renderMgr(); }
+function setFont(f) { state.font = f; localStorage.setItem(K.FONT, f); window.onLocalSyncChange?.(K.FONT); applyAppearance(); renderMgr(); }
 
 function getNextUpdateStr() {
   const kst = new Date(Date.now() + 9 * 3600000);
@@ -273,8 +273,8 @@ function importBackup() {
     if (Array.isArray(d.k)) { state.blockedKw = d.k; saveJSON(K.KW, d.k); }
     if (Array.isArray(d.p)) { state.presets = d.p; saveJSON(K.PRE, d.p); }
     if (d.n && typeof d.n === 'object') { state.notes = d.n; saveJSON(K.NOTE, d.n); }
-    if (d.t) { state.theme = d.t; localStorage.setItem(K.THEME, d.t); }
-    if (d.fn) { state.font = d.fn; localStorage.setItem(K.FONT, d.fn); }
+    if (d.t) { state.theme = d.t; localStorage.setItem(K.THEME, d.t); window.onLocalSyncChange?.(K.THEME); }
+    if (d.fn) { state.font = d.fn; localStorage.setItem(K.FONT, d.fn); window.onLocalSyncChange?.(K.FONT); }
     if (d.a !== undefined) { state.appMode = d.a === 1; localStorage.setItem(K.APP, d.a?'1':'0'); }
     if (d.v) { state.viewMode = d.v; localStorage.setItem(K.VIEW, d.v); }
     applyAppearance(); render(); renderMgr(); showToast('설정을 성공적으로 불러왔습니다!');
@@ -525,6 +525,23 @@ function pickRandom() {
 window.addEventListener('scroll', () => {
   document.getElementById('topFab').classList.toggle('show', window.scrollY > 360);
 }, { passive: true });
+
+window.reloadStateFromStorage = () => {
+  state.theme = localStorage.getItem(K.THEME) || 'dark';
+  state.font = localStorage.getItem(K.FONT) || 'md';
+  state.cats = new Set(loadJSON(K.CAT, ALL_G));
+  state.hidden = new Set(loadJSON(K.HIDE, []));
+  state.favs = new Set(loadJSON(K.FAV, []));
+  state.saved = new Set(loadJSON(K.SAVE, []));
+  state.seen = new Set(loadJSON(K.SEEN, []));
+  state.blockedKw = loadJSON(K.KW, []);
+  state.presets = loadJSON(K.PRE, []);
+  state.notes = loadJSON(K.NOTE, {});
+  state.hist = loadJSON(K.HIST, []);
+  applyAppearance();
+  render();
+  if (document.getElementById('mgrModal').classList.contains('open')) renderMgr();
+};
 
 applyAppearance();
 render();
