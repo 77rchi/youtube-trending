@@ -4,15 +4,15 @@ import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "https://www.gstat
 
 
 const firebaseConfig = {
-  apiKey: "AIzaSyA--dj4zNbPMGMOs8gAA9vujJwGIn1fp-4",
-  authDomain: "trending-sync-679e9.firebaseapp.com",
-  projectId: "trending-sync-679e9",
-  storageBucket: "trending-sync-679e9.firebasestorage.app",
-  messagingSenderId: "67454833200",
-  appId: "1:67454833200:web:15fc2cbb0961c5700793f5
+  apiKey: "AIzaSyAOYJLyP27LdDZ9NNauomuiC9iDe4v96rM",
+  authDomain: "trending-93ece.firebaseapp.com",
+  projectId: "trending-93ece",
+  storageBucket: "trending-93ece.firebasestorage.app",
+  messagingSenderId: "176010603191",
+  appId: "1:176010603191:web:670216cdf065ad6f1abb32"
 };
 
-const GOOGLE_CLIENT_ID = "238173122820-4083dh5jlbdddcklcerse4cgfu2fcije.apps.googleusercontent.com";
+const GOOGLE_CLIENT_ID = "176010603191-ik78jgi9b8q86mng2kc5hl4amje9q5d5.apps.googleusercontent.com";
 
 const SYNC_KEYS = [
   "yt_hide_v2", "yt_save_v2", "yt_seen_v2", "yt_cat_v4",
