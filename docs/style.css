@@ -10,9 +10,10 @@
   --bg:#f4f5f7; --card:#fff; --sub:#fff; --inp:#f0f2f5; --btn:#eef0f3;
   --text:#111; --subtext:#333; --muted:#666; --accent:#e6002e; --border:#e1e4e8; --line:#eceef1;
 }
-[data-font="sm"] { --fs-title:13.5px; --fs-meta:11px; }
-[data-font="md"], :root { --fs-title:15px; --fs-meta:12px; }
-[data-font="lg"] { --fs-title:16.5px; --fs-meta:13px; }
+:root { --fs-title:15.5px; --fs-meta:12.5px; --fs-pill:10.5px; --fs-grid-title:14px; }
+html[data-font="sm"] { --fs-title:13px; --fs-meta:11px; --fs-pill:9.5px; --fs-grid-title:12px; }
+html[data-font="md"] { --fs-title:15.5px; --fs-meta:12.5px; --fs-pill:10.5px; --fs-grid-title:14px; }
+html[data-font="lg"] { --fs-title:19px; --fs-meta:14.5px; --fs-pill:12px; --fs-grid-title:17.5px; }
 
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
 body { margin:0; background:var(--bg); color:var(--text); font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Noto Sans KR",sans-serif; }
@@ -92,7 +93,7 @@ h1 span { color:var(--accent); }
 .ch-btn { border:none; background:none; padding:0; color:var(--subtext); font:inherit; font-weight:700; cursor:pointer; text-align:left; }
 .ch-btn:hover { text-decoration:underline; }
 .badges { display:flex; flex-wrap:wrap; gap:4px; }
-.pill { font-size:10.5px; font-weight:700; padding:2.5px 6.5px; border-radius:999px; }
+.pill { font-size:var(--fs-pill); font-weight:700; padding:2.5px 6.5px; border-radius:999px; }
 .pill.g { background:rgba(59,130,246,.18); color:#60a5fa; }
 .pill.vel { background:rgba(255,0,51,.15); color:#ff5c77; }
 .pill.boost { background:rgba(245,158,11,.18); color:#f59e0b; }
@@ -112,7 +113,7 @@ h1 span { color:var(--accent); }
 .list.compact-view .rank { min-width:20px; height:20px; font-size:11px; padding:0 4px; }
 .list.compact-view .rc, .list.compact-view .prev-btn { display:none; }
 .list.compact-view .info { padding:8px 10px 6px; }
-.list.grid-view .title { font-size:13.5px; }
+.list.grid-view .title { font-size:var(--fs-grid-title); }
 .list.grid-view .info { padding:8px 9px 6px; }
 .list.grid-view .f-btn { font-size:11px; padding:4px; }
 
