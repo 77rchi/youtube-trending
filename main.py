@@ -11,40 +11,26 @@ from typing import Dict, List, Optional, Tuple
 
 import requests
 
-# ==========================================================
 # 사용자 맞춤 설정
-# ==========================================================
-EXCLUDE_FOREIGN_SPORTS = True     # True: 해외 스포츠 영상만 차단 (일반 해외 인기 영상·국내 스포츠는 노출)
-MAX_PER_CATEGORY_IN_ALL = 4       # 종합 탭에서 같은 분야 최대 노출 수
-MAX_PER_SOURCE_IN_ALL = 3         # 종합 탭에서 같은 이슈(키워드) 최대 노출 수
-MAX_PER_CHANNEL = 2               # 한 탭 안에서 같은 채널 최대 노출 수
-# ==========================================================
+EXCLUDE_FOREIGN_SPORTS = True
+MAX_PER_CATEGORY_IN_ALL = 4
+MAX_PER_SOURCE_IN_ALL = 3
+MAX_PER_CHANNEL = 2
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
 DB_PATH = "youtube_trending.db"
+TEMPLATE_HTML = "template.html"
 OUTPUT_HTML = "docs/index.html"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 KST = timezone(timedelta(hours=9))
 
-# 유튜브 공식 categoryId -> 한국어 카테고리명 매핑
 CATEGORY_NAMES = {
-    "1": "영화·애니",
-    "2": "자동차",
-    "10": "음악",
-    "15": "동물",
-    "17": "스포츠",
-    "19": "여행",
-    "20": "게임",
-    "22": "인물·블로그",
-    "23": "코미디",
-    "24": "엔터·예능",
-    "25": "뉴스·이슈",
-    "26": "노하우·스타일",
-    "27": "교육·지식",
-    "28": "과학·IT",
+    "1": "영화·애니", "2": "자동차", "10": "음악", "15": "동물",
+    "17": "스포츠", "19": "여행", "20": "게임", "22": "인물·블로그",
+    "23": "코미디", "24": "엔터·예능", "25": "뉴스·이슈",
+    "26": "노하우·스타일", "27": "교육·지식", "28": "과학·IT",
 }
 
-# 카테고리 다중 선택 탭의 그룹 정의
 CATEGORY_GROUPS = [
     ("music", "🎵 음악", {"10"}),
     ("gaming", "🎮 게임", {"20"}),
@@ -54,7 +40,6 @@ CATEGORY_GROUPS = [
     ("sports", "⚽ 국내 스포츠", {"17"}),
 ]
 
-# 스포츠 카테고리 외에 분류가 잘못된 해외 스포츠 하이라이트 추가 감지용
 FOREIGN_SPORTS_PATTERN = re.compile(
     r"\b(nba|nfl|mlb|nhl|ufc|epl|premier league|champions league|"
     r"laliga|la liga|serie a|bundesliga|ligue 1|espn|sky sports|f1|formula 1)\b",
@@ -74,51 +59,34 @@ def init_db() -> sqlite3.Connection:
     cur = conn.cursor()
     cur.execute("""
         CREATE TABLE IF NOT EXISTS videos (
-            video_id TEXT PRIMARY KEY,
-            title TEXT,
-            channel_title TEXT,
-            thumbnail TEXT,
-            published_at TEXT,
-            duration_sec INTEGER,
-            source TEXT,
-            first_seen_at TEXT,
-            category_id TEXT DEFAULT '0',
-            is_korean INTEGER DEFAULT 1
+            video_id TEXT PRIMARY KEY, title TEXT, channel_title TEXT,
+            thumbnail TEXT, published_at TEXT, duration_sec INTEGER,
+            source TEXT, first_seen_at TEXT,
+            category_id TEXT DEFAULT '0', is_korean INTEGER DEFAULT 1
         )
     """)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS snapshots (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            video_id TEXT,
-            captured_at TEXT,
-            views INTEGER,
-            likes INTEGER,
-            comments INTEGER
+            id INTEGER PRIMARY KEY AUTOINCREMENT, video_id TEXT,
+            captured_at TEXT, views INTEGER, likes INTEGER, comments INTEGER
         )
     """)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS external_mentions (
-            video_id TEXT PRIMARY KEY,
-            mention_count INTEGER DEFAULT 0,
-            updated_at TEXT
+            video_id TEXT PRIMARY KEY, mention_count INTEGER DEFAULT 0, updated_at TEXT
         )
     """)
     cur.execute("""
         CREATE TABLE IF NOT EXISTS rank_history (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            run_at TEXT,
-            tab TEXT,
-            video_id TEXT,
-            rank INTEGER
+            id INTEGER PRIMARY KEY AUTOINCREMENT, run_at TEXT,
+            tab TEXT, video_id TEXT, rank INTEGER
         )
     """)
-
-    existing_cols = {row[1] for row in cur.execute("PRAGMA table_info(videos)").fetchall()}
-    if "category_id" not in existing_cols:
+    cols = {row[1] for row in cur.execute("PRAGMA table_info(videos)").fetchall()}
+    if "category_id" not in cols:
         cur.execute("ALTER TABLE videos ADD COLUMN category_id TEXT DEFAULT '0'")
-    if "is_korean" not in existing_cols:
+    if "is_korean" not in cols:
         cur.execute("ALTER TABLE videos ADD COLUMN is_korean INTEGER DEFAULT 1")
-
     cur.execute("CREATE INDEX IF NOT EXISTS idx_snap_vid_time ON snapshots(video_id, captured_at)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_rank_tab_run ON rank_history(tab, run_at)")
     conn.commit()
@@ -137,57 +105,38 @@ def prune_old_data(conn: sqlite3.Connection, keep_days: int = 10) -> None:
 
 
 def parse_iso8601_duration(duration: str) -> int:
-    match = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", duration or "")
-    if not match:
+    m = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", duration or "")
+    if not m:
         return 0
-    h = int(match.group(1) or 0)
-    m = int(match.group(2) or 0)
-    s = int(match.group(3) or 0)
-    return h * 3600 + m * 60 + s
+    return int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
 
 
 def is_korean_video(snippet: Dict) -> bool:
-    """한국어 영상 여부 판별"""
     audio_lang = (snippet.get("defaultAudioLanguage") or "").lower()
     default_lang = (snippet.get("defaultLanguage") or "").lower()
     if audio_lang.startswith("ko") or default_lang.startswith("ko"):
         return True
-
-    title = snippet.get("title", "")
-    channel = snippet.get("channelTitle", "")
-    desc = snippet.get("description", "")
-
-    if re.search(r"[가-힣]", title) or re.search(r"[가-힣]", channel):
+    if re.search(r"[가-힣]", snippet.get("title", "")) or re.search(r"[가-힣]", snippet.get("channelTitle", "")):
         return True
-    if len(re.findall(r"[가-힣]", desc)) >= 8:
-        return True
-
-    return False
+    return len(re.findall(r"[가-힣]", snippet.get("description", ""))) >= 8
 
 
 def is_foreign_sports(cat_id: str, kr_flag: int, title: str, channel: str) -> bool:
-    """해외 스포츠 영상 여부 판별"""
     if kr_flag == 1:
         return False
-    if cat_id == "17":
-        return True
-    if FOREIGN_SPORTS_PATTERN.search(f"{title} {channel}"):
-        return True
-    return False
+    return cat_id == "17" or bool(FOREIGN_SPORTS_PATTERN.search(f"{title} {channel}"))
 
 
 def fetch_google_trends_kr(limit: int = 10) -> List[str]:
-    url = "https://trends.google.co.kr/trending/rss?geo=KR"
     try:
-        res = requests.get(url, timeout=15)
+        res = requests.get("https://trends.google.co.kr/trending/rss?geo=KR", timeout=15)
         res.raise_for_status()
         root = ET.fromstring(res.content)
-        keywords = [
+        return [
             item.find("title").text.strip()
             for item in root.findall(".//item")
             if item.find("title") is not None and item.find("title").text
-        ]
-        return keywords[:limit]
+        ][:limit]
     except Exception as e:
         print(f"[경고] Google Trends 수집 실패: {e}")
         return []
@@ -195,58 +144,35 @@ def fetch_google_trends_kr(limit: int = 10) -> List[str]:
 
 def collect_candidate_video_ids(lookback_hours: int = 72) -> Tuple[Dict[str, str], List[str]]:
     candidates: Dict[str, str] = {}
-
-    # 1) YouTube 한국 mostPopular 차트 (한국에서 인기 있는 해외 영상 포함)
     pop_res = requests.get(
         f"{BASE_URL}/videos",
-        params={
-            "part": "id",
-            "chart": "mostPopular",
-            "regionCode": "KR",
-            "maxResults": 50,
-            "key": YOUTUBE_API_KEY,
-        },
+        params={"part": "id", "chart": "mostPopular", "regionCode": "KR", "maxResults": 50, "key": YOUTUBE_API_KEY},
         timeout=15,
     ).json()
-
     if "error" in pop_res:
         raise RuntimeError(f"YouTube API 오류(mostPopular): {pop_res['error']}")
-
     for item in pop_res.get("items", []):
         candidates[item["id"]] = "인기차트"
 
-    # 2) Google Trends 한국 급상승 키워드 기반 최근 영상 검색
-    published_after = (
-        datetime.now(timezone.utc) - timedelta(hours=lookback_hours)
-    ).strftime("%Y-%m-%dT%H:%M:%SZ")
-
+    published_after = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     trend_keywords = fetch_google_trends_kr(limit=10)
     for kw in trend_keywords:
         search_res = requests.get(
             f"{BASE_URL}/search",
             params={
-                "part": "id",
-                "q": kw,
-                "type": "video",
-                "regionCode": "KR",
-                "relevanceLanguage": "ko",
-                "order": "viewCount",
-                "publishedAfter": published_after,
-                "maxResults": 10,
-                "key": YOUTUBE_API_KEY,
+                "part": "id", "q": kw, "type": "video", "regionCode": "KR",
+                "relevanceLanguage": "ko", "order": "viewCount",
+                "publishedAfter": published_after, "maxResults": 10, "key": YOUTUBE_API_KEY,
             },
             timeout=15,
         ).json()
-
         if "error" in search_res:
             print(f"[경고] search.list 오류({kw}): {search_res['error'].get('message')}")
             break
-
         for item in search_res.get("items", []):
             vid = item.get("id", {}).get("videoId")
             if vid and vid not in candidates:
                 candidates[vid] = f"#{kw}"
-
     return candidates, trend_keywords
 
 
@@ -254,11 +180,7 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
     cur = conn.cursor()
     now_iso = datetime.now(timezone.utc).isoformat()
     cutoff = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
-
-    existing_ids = {
-        row[0]
-        for row in cur.execute("SELECT video_id FROM videos WHERE first_seen_at >= ?", (cutoff,))
-    }
+    existing_ids = {row[0] for row in cur.execute("SELECT video_id FROM videos WHERE first_seen_at >= ?", (cutoff,))}
     all_ids = list(set(candidates.keys()) | existing_ids)
     stored_count = 0
 
@@ -266,269 +188,156 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
         batch = all_ids[i : i + 50]
         res = requests.get(
             f"{BASE_URL}/videos",
-            params={
-                "part": "snippet,statistics,contentDetails",
-                "id": ",".join(batch),
-                "key": YOUTUBE_API_KEY,
-            },
+            params={"part": "snippet,statistics,contentDetails", "id": ",".join(batch), "key": YOUTUBE_API_KEY},
             timeout=15,
         ).json()
-
         if "error" in res:
-            print(f"[경고] videos.list 배치 오류: {res['error'].get('message')}")
+            print(f"[경고] videos.list 오류: {res['error'].get('message')}")
             continue
-
         for item in res.get("items", []):
             vid = item["id"]
             snippet = item.get("snippet", {})
             stats = item.get("statistics", {})
-            details = item.get("contentDetails", {})
             thumbs = snippet.get("thumbnails", {})
             thumb_url = (
                 thumbs.get("high", {}).get("url")
                 or thumbs.get("medium", {}).get("url")
                 or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
             )
-
-            duration_sec = parse_iso8601_duration(details.get("duration", ""))
-            source = candidates.get(vid, "추적중")
-            category_id = str(snippet.get("categoryId", "0"))
-            kr_flag = 1 if is_korean_video(snippet) else 0
-
+            duration_sec = parse_iso8601_duration(item.get("contentDetails", {}).get("duration", ""))
             cur.execute(
                 """
                 INSERT INTO videos
                 (video_id, title, channel_title, thumbnail, published_at, duration_sec, source, first_seen_at, category_id, is_korean)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(video_id) DO UPDATE SET
-                    title = excluded.title,
-                    channel_title = excluded.channel_title,
-                    thumbnail = excluded.thumbnail,
-                    duration_sec = excluded.duration_sec,
-                    category_id = excluded.category_id,
-                    is_korean = excluded.is_korean
+                    title=excluded.title, channel_title=excluded.channel_title,
+                    thumbnail=excluded.thumbnail, duration_sec=excluded.duration_sec,
+                    category_id=excluded.category_id, is_korean=excluded.is_korean
                 """,
                 (
-                    vid,
-                    snippet.get("title", ""),
-                    snippet.get("channelTitle", ""),
-                    thumb_url,
-                    snippet.get("publishedAt", now_iso),
-                    duration_sec,
-                    source,
-                    now_iso,
-                    category_id,
-                    kr_flag,
+                    vid, snippet.get("title", ""), snippet.get("channelTitle", ""),
+                    thumb_url, snippet.get("publishedAt", now_iso), duration_sec,
+                    candidates.get(vid, "추적중"), now_iso,
+                    str(snippet.get("categoryId", "0")), 1 if is_korean_video(snippet) else 0,
                 ),
             )
             cur.execute(
-                """
-                INSERT INTO snapshots (video_id, captured_at, views, likes, comments)
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    vid,
-                    now_iso,
-                    int(stats.get("viewCount", 0)),
-                    int(stats.get("likeCount", 0)),
-                    int(stats.get("commentCount", 0)),
-                ),
+                "INSERT INTO snapshots (video_id, captured_at, views, likes, comments) VALUES (?, ?, ?, ?, ?)",
+                (vid, now_iso, int(stats.get("viewCount", 0)), int(stats.get("likeCount", 0)), int(stats.get("commentCount", 0))),
             )
             stored_count += 1
-
     conn.commit()
     return stored_count
 
 
-def score_all_videos(
-    conn: sqlite3.Connection,
-    min_views: int = 5000,
-    half_life_hours: float = 36.0,
-) -> List[Dict]:
+def score_all_videos(conn: sqlite3.Connection, min_views: int = 5000, half_life_hours: float = 36.0) -> List[Dict]:
     cur = conn.cursor()
     now = datetime.now(timezone.utc)
     scored: List[Dict] = []
 
-    videos = cur.execute(
-        """
-        SELECT video_id, title, channel_title, thumbnail, published_at,
-               duration_sec, source, category_id, is_korean
-        FROM videos
-        """
+    rows = cur.execute(
+        "SELECT video_id, title, channel_title, thumbnail, published_at, duration_sec, source, category_id, is_korean FROM videos"
     ).fetchall()
 
-    for vid, title, channel, thumbnail, pub_str, duration_sec, source, cat_id, kr_flag in videos:
+    for vid, title, channel, thumbnail, pub_str, duration_sec, source, cat_id, kr_flag in rows:
         if duration_sec == 0:
             continue
-
         cat_id_str = str(cat_id or "0")
-
-        # 해외 스포츠 영상만 정밀 제외 (일반 해외 인기 영상 및 국내 스포츠는 유지)
         if EXCLUDE_FOREIGN_SPORTS and is_foreign_sports(cat_id_str, kr_flag, title, channel):
             continue
-
         snaps = cur.execute(
-            """
-            SELECT captured_at, views, likes, comments
-            FROM snapshots
-            WHERE video_id = ?
-            ORDER BY captured_at DESC
-            LIMIT 2
-            """,
+            "SELECT captured_at, views, likes, comments FROM snapshots WHERE video_id=? ORDER BY captured_at DESC LIMIT 2",
             (vid,),
         ).fetchall()
-
         if not snaps:
             continue
-
         latest_time_str, views, likes, comments = snaps[0]
         if views < min_views:
             continue
-
         pub_dt = datetime.fromisoformat(pub_str.replace("Z", "+00:00"))
         latest_dt = datetime.fromisoformat(latest_time_str)
         age_hours = max((now - pub_dt).total_seconds() / 3600.0, 0.5)
-
-        if age_hours > 168:  # 7일 초과 제외
+        if age_hours > 168:
             continue
 
         avg_vel = views / age_hours
         has_delta = False
-
         if len(snaps) == 2:
-            prev_time_str, prev_views, _, _ = snaps[1]
-            prev_dt = datetime.fromisoformat(prev_time_str)
+            prev_dt = datetime.fromisoformat(snaps[1][0])
             delta_hours = (latest_dt - prev_dt).total_seconds() / 3600.0
             if delta_hours >= 0.2:
-                delta_views = max(views - prev_views, 0)
-                v_vel = delta_views / delta_hours
+                v_vel = max(views - snaps[1][1], 0) / delta_hours
                 breakout_ratio = v_vel / (avg_vel + 100.0)
                 has_delta = True
             else:
-                v_vel = avg_vel
-                breakout_ratio = 1.0
+                v_vel, breakout_ratio = avg_vel, 1.0
         else:
-            v_vel = avg_vel
-            breakout_ratio = 1.0
+            v_vel, breakout_ratio = avg_vel, 1.0
 
         e_rate = (likes + 3 * comments) / (views + 100.0)
-        mention_row = cur.execute(
-            "SELECT mention_count FROM external_mentions WHERE video_id = ?", (vid,)
-        ).fetchone()
-        m_ext = mention_row[0] if mention_row else 0
+        m_row = cur.execute("SELECT mention_count FROM external_mentions WHERE video_id=?", (vid,)).fetchone()
+        m_ext = m_row[0] if m_row else 0
+        raw_score = math.log1p(v_vel) + 2.5 * math.log1p(breakout_ratio) + 0.4 * (e_rate * 100.0) + 1.5 * math.log1p(m_ext)
+        final_score = raw_score / (1.0 + (age_hours / half_life_hours) ** 1.2)
 
-        raw_score = (
-            1.0 * math.log1p(v_vel)
-            + 2.5 * math.log1p(breakout_ratio)
-            + 0.4 * (e_rate * 100.0)
-            + 1.5 * math.log1p(m_ext)
-        )
-        time_decay = 1.0 + (age_hours / half_life_hours) ** 1.2
-        final_score = raw_score / time_decay
-
-        is_shorts = duration_sec <= 180
-        group_key = map_category_group(cat_id_str)
-
-        scored.append(
-            {
-                "score": round(final_score, 2),
-                "video_id": vid,
-                "is_shorts": is_shorts,
-                "is_korean": kr_flag == 1,
-                "title": title,
-                "channel": channel,
-                "thumbnail": thumbnail,
-                "views": views,
-                "v_vel_per_hr": int(v_vel),
-                "breakout": round(breakout_ratio, 2),
-                "has_delta": has_delta,
-                "age_hours": age_hours,
-                "duration_sec": duration_sec,
-                "source": source,
-                "category_id": cat_id_str,
-                "category_name": CATEGORY_NAMES.get(cat_id_str, "기타"),
-                "group_key": group_key,
-            }
-        )
+        scored.append({
+            "score": round(final_score, 2), "video_id": vid, "is_shorts": duration_sec <= 180,
+            "is_korean": kr_flag == 1, "title": title, "channel": channel, "thumbnail": thumbnail,
+            "views": views, "v_vel_per_hr": int(v_vel), "breakout": round(breakout_ratio, 2),
+            "has_delta": has_delta, "age_hours": age_hours, "duration_sec": duration_sec,
+            "source": source, "category_id": cat_id_str,
+            "category_name": CATEGORY_NAMES.get(cat_id_str, "기타"),
+            "group_key": map_category_group(cat_id_str),
+        })
 
     scored.sort(key=lambda x: x["score"], reverse=True)
     return scored
 
 
 def select_diverse_videos(
-    items: List[Dict],
-    limit: int = 30,
+    items: List[Dict], limit: int = 30,
     max_per_category: Optional[int] = None,
     max_per_source: Optional[int] = None,
     max_per_channel: int = MAX_PER_CHANNEL,
 ) -> List[Dict]:
-    """분야·이슈(키워드)·채널 중복을 제한해 골고루 선별"""
-    selected: List[Dict] = []
-    cat_counts: Counter = Counter()
-    src_counts: Counter = Counter()
-    ch_counts: Counter = Counter()
-
+    selected, cat_c, src_c, ch_c = [], Counter(), Counter(), Counter()
     for item in items:
-        ch = item["channel"]
-        cat = item["group_key"]
-        src = item["source"]
-
-        if max_per_channel and ch_counts[ch] >= max_per_channel:
+        ch, cat, src = item["channel"], item["group_key"], item["source"]
+        if max_per_channel and ch_c[ch] >= max_per_channel:
             continue
-        if max_per_category and cat_counts[cat] >= max_per_category:
+        if max_per_category and cat_c[cat] >= max_per_category:
             continue
-        if max_per_source and src.startswith("#") and src_counts[src] >= max_per_source:
+        if max_per_source and src.startswith("#") and src_c[src] >= max_per_source:
             continue
-
         selected.append(dict(item))
-        ch_counts[ch] += 1
-        cat_counts[cat] += 1
+        ch_c[ch] += 1
+        cat_c[cat] += 1
         if src.startswith("#"):
-            src_counts[src] += 1
-
+            src_c[src] += 1
         if len(selected) >= limit:
             break
-
     return selected
 
 
 def build_category_pool(long_scored: List[Dict], per_group_limit: int = 15) -> List[Dict]:
-    """카테고리 다중 선택 탭용 통합 풀 생성 (각 카테고리별 상위 영상 확보 후 점수순 정렬)"""
     merged: Dict[str, Dict] = {}
-    for group_key, _, _ in CATEGORY_GROUPS:
-        group_items = [v for v in long_scored if v["group_key"] == group_key]
-        picked = select_diverse_videos(
-            group_items,
-            limit=per_group_limit,
-            max_per_source=MAX_PER_SOURCE_IN_ALL,
-            max_per_channel=MAX_PER_CHANNEL,
-        )
-        for item in picked:
+    for g_key, _, _ in CATEGORY_GROUPS:
+        g_items = [v for v in long_scored if v["group_key"] == g_key]
+        for item in select_diverse_videos(g_items, limit=per_group_limit, max_per_source=MAX_PER_SOURCE_IN_ALL, max_per_channel=MAX_PER_CHANNEL):
             merged[item["video_id"]] = item
-
     pool = list(merged.values())
     pool.sort(key=lambda x: x["score"], reverse=True)
     return pool
 
 
-def apply_and_save_rank_changes(
-    conn: sqlite3.Connection, tab: str, items: List[Dict], run_at: str
-) -> List[Dict]:
-    """직전 실행 순위와 비교해 NEW / ▲ / ▼ 변동 배지 계산 후 저장"""
+def apply_and_save_rank_changes(conn: sqlite3.Connection, tab: str, items: List[Dict], run_at: str) -> List[Dict]:
     cur = conn.cursor()
-    last_run_row = cur.execute(
-        "SELECT MAX(run_at) FROM rank_history WHERE tab = ?", (tab,)
-    ).fetchone()
-    last_run_at = last_run_row[0] if last_run_row else None
-
+    row = cur.execute("SELECT MAX(run_at) FROM rank_history WHERE tab=?", (tab,)).fetchone()
     prev_ranks: Dict[str, int] = {}
-    if last_run_at:
-        for vid, rnk in cur.execute(
-            "SELECT video_id, rank FROM rank_history WHERE tab = ? AND run_at = ?",
-            (tab, last_run_at),
-        ).fetchall():
+    if row and row[0]:
+        for vid, rnk in cur.execute("SELECT video_id, rank FROM rank_history WHERE tab=? AND run_at=?", (tab, row[0])).fetchall():
             prev_ranks[vid] = rnk
-
     for idx, item in enumerate(items, 1):
         vid = item["video_id"]
         if not prev_ranks:
@@ -537,23 +346,13 @@ def apply_and_save_rank_changes(
             item["rank_change"] = "NEW"
         else:
             diff = prev_ranks[vid] - idx
-            if diff > 0:
-                item["rank_change"] = f"UP:{diff}"
-            elif diff < 0:
-                item["rank_change"] = f"DOWN:{abs(diff)}"
-            else:
-                item["rank_change"] = "SAME"
-
-        cur.execute(
-            "INSERT INTO rank_history (run_at, tab, video_id, rank) VALUES (?, ?, ?, ?)",
-            (run_at, tab, vid, idx),
-        )
-
+            item["rank_change"] = f"UP:{diff}" if diff > 0 else (f"DOWN:{abs(diff)}" if diff < 0 else "SAME")
+        cur.execute("INSERT INTO rank_history (run_at, tab, video_id, rank) VALUES (?, ?, ?, ?)", (run_at, tab, vid, idx))
     conn.commit()
     return items
 
 
-def format_kr_number(n: int) -> str:
+def format_kr(n: int) -> str:
     if n >= 100_000_000:
         return f"{n / 100_000_000:.1f}억".replace(".0억", "억")
     if n >= 10_000:
@@ -562,7 +361,7 @@ def format_kr_number(n: int) -> str:
     return f"{n:,}"
 
 
-def format_duration(sec: int) -> str:
+def format_dur(sec: int) -> str:
     h, rem = divmod(sec, 3600)
     m, s = divmod(rem, 60)
     return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
@@ -571,12 +370,10 @@ def format_duration(sec: int) -> str:
 def format_age(hours: float) -> str:
     if hours < 1:
         return f"{max(int(hours * 60), 1)}분 전"
-    if hours < 24:
-        return f"{int(hours)}시간 전"
-    return f"{int(hours // 24)}일 전"
+    return f"{int(hours)}시간 전" if hours < 24 else f"{int(hours // 24)}일 전"
 
 
-def render_rank_change_badge(rc: Optional[str]) -> str:
+def render_rc(rc: Optional[str]) -> str:
     if not rc:
         return ""
     if rc == "NEW":
@@ -588,29 +385,108 @@ def render_rank_change_badge(rc: Optional[str]) -> str:
     return '<span class="rc rc-same">-</span>'
 
 
-def render_cards(items: List[Dict], show_rank_change: bool = True) -> str:
+def render_cards(items: List[Dict], show_rc: bool = True) -> str:
     if not items:
         return '<div class="empty">집계된 급상승 영상이 아직 없습니다.</div>'
-
     cards = []
     for idx, item in enumerate(items, 1):
         rank_cls = f"rank top-{idx}" if idx <= 3 else "rank"
         vel_label = "시간당" if item["has_delta"] else "평균 시간당"
-        vel_text = f"🔥 {vel_label} +{format_kr_number(item['v_vel_per_hr'])}회"
-        is_shorts_js = "true" if item["is_shorts"] else "false"
-        fallback_url = (
-            f"https://www.youtube.com/shorts/{item['video_id']}"
-            if item["is_shorts"]
-            else f"https://www.youtube.com/watch?v={item['video_id']}"
-        )
-
+        fallback_url = f"https://www.youtube.com/shorts/{item['video_id']}" if item["is_shorts"] else f"https://www.youtube.com/watch?v={item['video_id']}"
         badges = [
             f'<span class="pill cat">{html.escape(item["category_name"])}</span>',
-            f'<span class="pill vel">{vel_text}</span>',
+            f'<span class="pill vel">🔥 {vel_label} +{format_kr(item["v_vel_per_hr"])}회</span>',
         ]
         if not item["is_korean"]:
             badges.append('<span class="pill global">🌐 해외</span>')
         if item["has_delta"] and item["breakout"] >= 1.5:
             badges.append(f'<span class="pill boost">🚀 {item["breakout"]}x 급등</span>')
         if item["source"].startswith("#"):
-            badges.append(f'<span class="pill tag">{ht
+            badges.append(f'<span class="pill tag">{html.escape(item["source"])}</span>')
+
+        safe_ch = html.escape(item["channel"], quote=True)
+        cards.append(
+            f'<article class="card" data-channel="{safe_ch}" data-group="{html.escape(item["group_key"], quote=True)}">'
+            f'<a class="card-link" href="{fallback_url}" target="_blank" rel="noopener noreferrer" '
+            f'onclick="return openYouTube(event, \'{item["video_id"]}\', {"true" if item["is_shorts"] else "false"})">'
+            f'<div class="thumb-wrap"><img src="{html.escape(item["thumbnail"])}" alt="" loading="lazy" />'
+            f'<div class="rank-group"><span class="{rank_cls}">{idx}</span>{render_rc(item.get("rank_change")) if show_rc else ""}</div>'
+            f'<span class="duration">{format_dur(item["duration_sec"])}</span></div>'
+            f'<div class="info"><h2 class="title">{html.escape(item["title"])}</h2>'
+            f'<div class="meta"><span class="channel">{html.escape(item["channel"])}</span>'
+            f'<span> · 조회수 {format_kr(item["views"])}회 · {format_age(item["age_hours"])}</span></div>'
+            f'<div class="badges">{"".join(badges)}</div></div></a>'
+            f'<div class="card-footer"><button type="button" class="hide-btn" data-channel="{safe_ch}" onclick="hideChannel(this)">✕ 이 채널 숨기기</button></div>'
+            f'</article>'
+        )
+    return "\n".join(cards)
+
+
+def generate_html(all_items: List[Dict], cat_pool: List[Dict], shorts_items: List[Dict], trend_keywords: List[str]) -> None:
+    if not os.path.exists(TEMPLATE_HTML):
+        raise FileNotFoundError(f"{TEMPLATE_HTML} 파일이 없습니다. 저장소에 template.html을 추가해 주세요.")
+    with open(TEMPLATE_HTML, "r", encoding="utf-8") as f:
+        template = f.read()
+
+    os.makedirs(os.path.dirname(OUTPUT_HTML), exist_ok=True)
+    updated_kst = datetime.now(KST).strftime("%Y.%m.%d %H:%M KST")
+    group_counts = Counter(v["group_key"] for v in cat_pool)
+
+    cat_chips = ['<button type="button" class="cat-chip all-chip active" data-group="ALL" onclick="toggleAllCategories()">전체</button>']
+    for g_key, g_label, _ in CATEGORY_GROUPS:
+        cat_chips.append(
+            f'<button type="button" class="cat-chip active" data-group="{g_key}" '
+            f'onclick="toggleCategory(\'{g_key}\')">{g_label} <span class="chip-cnt">{group_counts.get(g_key, 0)}</span></button>'
+        )
+    kw_chips = "".join(f'<span class="kw-chip">#{html.escape(kw)}</span>' for kw in trend_keywords[:8])
+
+    final_html = (
+        template.replace("__UPDATED_AT__", updated_kst)
+        .replace("__ALL_COUNT__", str(len(all_items)))
+        .replace("__CAT_COUNT__", str(len(cat_pool)))
+        .replace("__SHORTS_COUNT__", str(len(shorts_items)))
+        .replace("__KW_CHIPS__", kw_chips)
+        .replace("__CAT_CHIPS__", "\n".join(cat_chips))
+        .replace("__ALL_CARDS__", render_cards(all_items, show_rc=True))
+        .replace("__CAT_CARDS__", render_cards(cat_pool, show_rc=False))
+        .replace("__SHORTS_CARDS__", render_cards(shorts_items, show_rc=True))
+    )
+    with open(OUTPUT_HTML, "w", encoding="utf-8") as f:
+        f.write(final_html)
+
+
+def main() -> None:
+    if not YOUTUBE_API_KEY:
+        print("[오류] YOUTUBE_API_KEY 환경 변수가 없습니다.", file=sys.stderr)
+        sys.exit(1)
+
+    run_at = datetime.now(timezone.utc).isoformat()
+    conn = init_db()
+    candidates, trend_keywords = collect_candidate_video_ids(lookback_hours=72)
+    count = fetch_and_store_snapshots(conn, candidates)
+    print(f"[완료] 스냅샷 {count}개 영상 갱신")
+
+    all_scored = score_all_videos(conn)
+    long_scored = [v for v in all_scored if not v["is_shorts"]]
+    shorts_scored = [v for v in all_scored if v["is_shorts"]]
+
+    all_items = apply_and_save_rank_changes(
+        conn, "all",
+        select_diverse_videos(long_scored, limit=30, max_per_category=MAX_PER_CATEGORY_IN_ALL, max_per_source=MAX_PER_SOURCE_IN_ALL, max_per_channel=MAX_PER_CHANNEL),
+        run_at,
+    )
+    cat_pool = build_category_pool(long_scored, per_group_limit=15)
+    shorts_items = apply_and_save_rank_changes(
+        conn, "shorts",
+        select_diverse_videos(shorts_scored, limit=30, max_per_category=6, max_per_source=MAX_PER_SOURCE_IN_ALL, max_per_channel=MAX_PER_CHANNEL),
+        run_at,
+    )
+
+    generate_html(all_items, cat_pool, shorts_items, trend_keywords)
+    prune_old_data(conn, keep_days=10)
+    conn.close()
+    print(f"[완료] HTML 생성 (종합 {len(all_items)}, 카테고리 {len(cat_pool)}, 쇼츠 {len(shorts_items)})")
+
+
+if __name__ == "__main__":
+    main()
