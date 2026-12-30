@@ -6,12 +6,12 @@
   <meta name="theme-color" content="#0f0f0f" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>나만의 유튜브 인급동</title>
-  <link rel="stylesheet" href="style.css?v=3" />
+  <link rel="stylesheet" href="style.css?v=4" />
 </head>
 <body>
   <header>
     <div class="top-row">
-      <h1><span>●</span> 유튜브 인급동</h1>
+      <h1><span>●</span> 실시간 인급동</h1>
       <div class="top-actions">
         <button id="appBtn" class="mini-btn" onclick="toggleAppMode()">📱 앱</button>
         <button class="mini-btn dice" onclick="pickRandom()">🎲 뽑기</button>
@@ -187,7 +187,8 @@
   </div>
 
   <script>window.DATA = __DATA_JSON__;</script>
-  <script src="app.js?v=3"></script>
-  <script type="module" src="sync.js?v=1"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="app.js?v=4"></script>
+  <script type="module" src="sync.js?v=2"></script>
 </body>
 </html>
