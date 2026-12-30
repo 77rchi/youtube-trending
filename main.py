@@ -14,12 +14,12 @@ import requests
 from genres import (
     ALL_GENRE_KEYS,
     GENRES,
-    SEARCH_SEEDS_A,
-    SEARCH_SEEDS_B,
+    SEARCH_SEEDS,
     classify_batch_with_gemini,
     classify_genre_rule,
     is_foreign_sports,
     is_korean_video,
+    normalize_genre,
 )
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
@@ -29,9 +29,17 @@ OUTPUT_HTML = "docs/index.html"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 KST = timezone(timedelta(hours=9))
 KEEP_DAYS = 35
-AI_VER = 2  # 분류기 버전: 올리면 기존 미분류/구버전 영상 자동 재분류
+AI_VER = 2
 
 EXTRA_POPULAR_CATS = ["1", "2", "10", "15", "17", "20", "22", "23", "24", "25", "28"]
+
+
+def safe_get_json(url: str, params: Dict, timeout: int = 15) -> Dict:
+    try:
+        res = requests.get(url, params=params, timeout=timeout)
+        return res.json()
+    except Exception as e:
+        return {"error": {"message": str(e)}}
 
 
 def init_db() -> sqlite3.Connection:
@@ -126,53 +134,45 @@ def fetch_google_trends_kr(limit: int = 8) -> List[str]:
 def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, str], List[str]]:
     candidates: Dict[str, str] = {}
 
-    pop_res = requests.get(
+    pop_res = safe_get_json(
         f"{BASE_URL}/videos",
-        params={"part": "id", "chart": "mostPopular", "regionCode": "KR", "maxResults": 50, "key": YOUTUBE_API_KEY},
-        timeout=15,
-    ).json()
+        {"part": "id", "chart": "mostPopular", "regionCode": "KR", "maxResults": 50, "key": YOUTUBE_API_KEY},
+    )
     if "error" in pop_res:
         raise RuntimeError(f"YouTube API 오류: {pop_res['error']}")
     for item in pop_res.get("items", []):
         candidates[item["id"]] = "인기차트"
 
     for cat_id in EXTRA_POPULAR_CATS:
-        try:
-            c_res = requests.get(
-                f"{BASE_URL}/videos",
-                params={
-                    "part": "id", "chart": "mostPopular", "regionCode": "KR",
-                    "videoCategoryId": cat_id, "maxResults": 25, "key": YOUTUBE_API_KEY,
-                },
-                timeout=15,
-            ).json()
-            if "error" in c_res:
-                continue
-            for item in c_res.get("items", []):
-                vid = item["id"]
-                if vid not in candidates:
-                    candidates[vid] = "분야차트"
-        except Exception:
+        c_res = safe_get_json(
+            f"{BASE_URL}/videos",
+            {
+                "part": "id", "chart": "mostPopular", "regionCode": "KR",
+                "videoCategoryId": cat_id, "maxResults": 25, "key": YOUTUBE_API_KEY,
+            },
+        )
+        if "error" in c_res:
             continue
+        for item in c_res.get("items", []):
+            vid = item["id"]
+            if vid not in candidates:
+                candidates[vid] = "분야차트"
 
     published_after = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    now_utc_hour = datetime.now(timezone.utc).hour
-    seeds = SEARCH_SEEDS_A if (now_utc_hour // 6) % 2 == 0 else SEARCH_SEEDS_B
     trend_keywords = fetch_google_trends_kr(limit=8)
 
-    queries: List[Tuple[str, str]] = [(q, f"#{q.split()[0]}") for q, _ in seeds]
+    queries: List[Tuple[str, str]] = [(q, f"#{q.split()[0]}") for q, _ in SEARCH_SEEDS]
     queries.extend((kw, f"#{kw}") for kw in trend_keywords)
 
     for q, src_label in queries:
-        res = requests.get(
+        res = safe_get_json(
             f"{BASE_URL}/search",
-            params={
+            {
                 "part": "id", "q": q, "type": "video", "regionCode": "KR",
                 "relevanceLanguage": "ko", "order": "viewCount",
                 "publishedAfter": published_after, "maxResults": 25, "key": YOUTUBE_API_KEY,
             },
-            timeout=15,
-        ).json()
+        )
         if "error" in res:
             print(f"[경고] search 오류({q}): {res['error'].get('message')}")
             break
@@ -185,14 +185,14 @@ def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, str], List[s
 
 
 def build_channel_genre_hints(conn: sqlite3.Connection) -> Dict[str, str]:
-    """DB에 누적된 AI 분류 이력으로 채널별 주력 장르를 자동 학습(3편 이상, 75% 일치)"""
     ch_counts: Dict[str, Counter] = defaultdict(Counter)
     for ch, g in conn.execute(
         "SELECT channel_title, genre FROM videos WHERE ai_classified >= ? AND genre != 'etc'",
         (AI_VER,),
     ):
-        if ch and g in ALL_GENRE_KEYS:
-            ch_counts[ch][g] += 1
+        ng = normalize_genre(g)
+        if ch and ng != "etc":
+            ch_counts[ch][ng] += 1
     hints: Dict[str, str] = {}
     for ch, cnt in ch_counts.items():
         total = sum(cnt.values())
@@ -230,19 +230,24 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
                 (cutoff_30d, cutoff_7d),
             )
         }
+    unclassified_ids = {
+        r[0] for r in cur.execute(
+            "SELECT video_id FROM videos WHERE first_seen_at >= ? AND COALESCE(ai_classified, 0) < ? LIMIT 200",
+            (cutoff_30d, AI_VER),
+        )
+    }
 
-    all_ids = list(set(candidates.keys()) | recent_ids | older_ids)
+    all_ids = list(set(candidates.keys()) | recent_ids | older_ids | unclassified_ids)
     stored = 0
     ai_queue: List[Dict] = []
     valid_keys_sql = ",".join(f"'{k}'" for k in ALL_GENRE_KEYS)
 
     for i in range(0, len(all_ids), 50):
         batch = all_ids[i : i + 50]
-        res = requests.get(
+        res = safe_get_json(
             f"{BASE_URL}/videos",
-            params={"part": "snippet,statistics,contentDetails,topicDetails", "id": ",".join(batch), "key": YOUTUBE_API_KEY},
-            timeout=15,
-        ).json()
+            {"part": "snippet,statistics,contentDetails,topicDetails", "id": ",".join(batch), "key": YOUTUBE_API_KEY},
+        )
         if "error" in res:
             print(f"[경고] videos.list 오류: {res['error'].get('message')}")
             continue
@@ -250,7 +255,9 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
             vid = item["id"]
             snippet = item.get("snippet", {})
             stats = item.get("statistics", {})
-            views = int(stats.get("viewCount", 0))
+            views = int(stats.get("viewCount") or 0)
+            likes = int(stats.get("likeCount") or 0)
+            comments = int(stats.get("commentCount") or 0)
             thumbs = snippet.get("thumbnails", {})
             thumb = (
                 thumbs.get("high", {}).get("url")
@@ -295,7 +302,7 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
             )
             cur.execute(
                 "INSERT INTO snapshots (video_id, captured_at, views, likes, comments) VALUES (?, ?, ?, ?, ?)",
-                (vid, now_iso, views, int(stats.get("likeCount", 0)), int(stats.get("commentCount", 0))),
+                (vid, now_iso, views, likes, comments),
             )
             stored += 1
 
@@ -370,14 +377,16 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> Tuple[List[Dic
             continue
 
         snaps_dt = [(datetime.fromisoformat(s[0]), s[1]) for s in raw_snaps]
-        avg_vel = views / age_hours
+        # 극초반(0.5~2시간) 업로드 속보 영상의 속도 과대평가 방지
+        eff_age = max(age_hours, 2.5)
+        avg_vel = views / eff_age
         has_delta = False
         if len(snaps_dt) >= 2:
             prev_dt, prev_views = snaps_dt[-2]
             dh = (latest_dt - prev_dt).total_seconds() / 3600.0
             if dh >= 0.2:
                 v_vel = max(views - prev_views, 0) / dh
-                breakout = v_vel / (avg_vel + 100.0)
+                breakout = min(v_vel / (avg_vel + 100.0), 6.0)
                 has_delta = True
             else:
                 v_vel, breakout = avg_vel, 1.0
@@ -392,19 +401,26 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> Tuple[List[Dic
         if not is_high_buzz(sh_flag, views, age_hours, v_vel, p1, p7, p30):
             continue
 
-        g_clean = genre if genre in ALL_GENRE_KEYS else "etc"
+        g_clean = normalize_genre(genre)
         tp_clean = (topic or "").strip()
         if tp_clean and age_hours <= 168:
             topic_counter[tp_clean] += 1
 
-        e_rate = (likes + 3 * comments) / (views + 100.0)
+        # 균형 잡힌 실시간 점수: 댓글 논쟁 과열(e_rate) 상한 + 총 조회수 규모 반영 + 6시간 유예 감점
+        e_rate = (likes + 1.5 * comments) / (views + 100.0)
         like_rate = likes / (views + 100.0)
         comm_rate = comments / (views + 100.0)
 
         live_score = 0.0
         if age_hours <= 168 and (now - latest_dt).total_seconds() <= 48 * 3600:
-            raw_sc = math.log1p(v_vel) + 2.5 * math.log1p(breakout) + 0.45 * (e_rate * 100.0)
-            live_score = round(raw_sc / (1.0 + (age_hours / 36.0) ** 1.2), 2)
+            raw_sc = (
+                0.9 * math.log1p(v_vel)
+                + 0.65 * math.log1p(views)
+                + 1.5 * math.log1p(breakout)
+                + 0.65 * math.log1p(min(e_rate * 100.0, 10.0))
+            )
+            decay = 1.0 + (max(age_hours - 6.0, 0.0) / 60.0) ** 1.25
+            live_score = round(raw_sc / decay, 2)
 
         all_items.append({
             "id": vid, "t": title, "ch": ch, "th": thumb, "dur": dur,
