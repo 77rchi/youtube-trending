@@ -5,16 +5,19 @@ import re
 import sqlite3
 import sys
 import xml.etree.ElementTree as ET
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
 import requests
 
 from genres import (
+    ALL_GENRE_KEYS,
     GENRES,
     SEARCH_SEEDS_A,
     SEARCH_SEEDS_B,
-    classify_genre,
+    classify_batch_with_gemini,
+    classify_genre_rule,
     is_foreign_sports,
     is_korean_video,
 )
@@ -39,7 +42,8 @@ def init_db() -> sqlite3.Connection:
             thumbnail TEXT, published_at TEXT, duration_sec INTEGER,
             source TEXT, first_seen_at TEXT,
             category_id TEXT DEFAULT '0', is_korean INTEGER DEFAULT 1,
-            genre TEXT DEFAULT 'etc'
+            genre TEXT DEFAULT 'etc', ai_classified INTEGER DEFAULT 0,
+            topic TEXT DEFAULT ''
         )
     """)
     cur.execute("""
@@ -55,12 +59,16 @@ def init_db() -> sqlite3.Connection:
         )
     """)
     cols = {row[1] for row in cur.execute("PRAGMA table_info(videos)").fetchall()}
-    if "category_id" not in cols:
-        cur.execute("ALTER TABLE videos ADD COLUMN category_id TEXT DEFAULT '0'")
-    if "is_korean" not in cols:
-        cur.execute("ALTER TABLE videos ADD COLUMN is_korean INTEGER DEFAULT 1")
-    if "genre" not in cols:
-        cur.execute("ALTER TABLE videos ADD COLUMN genre TEXT DEFAULT 'etc'")
+    migrations = {
+        "category_id": "TEXT DEFAULT '0'",
+        "is_korean": "INTEGER DEFAULT 1",
+        "genre": "TEXT DEFAULT 'etc'",
+        "ai_classified": "INTEGER DEFAULT 0",
+        "topic": "TEXT DEFAULT ''",
+    }
+    for col, col_def in migrations.items():
+        if col not in cols:
+            cur.execute(f"ALTER TABLE videos ADD COLUMN {col} {col_def}")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_snap_vid_time ON snapshots(video_id, captured_at)")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_rank_tab_run ON rank_history(tab, run_at)")
     conn.commit()
@@ -99,7 +107,7 @@ def parse_duration(duration: str) -> int:
     return int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
 
 
-def fetch_google_trends_kr(limit: int = 4) -> List[str]:
+def fetch_google_trends_kr(limit: int = 8) -> List[str]:
     try:
         res = requests.get("https://trends.google.co.kr/trending/rss?geo=KR", timeout=15)
         res.raise_for_status()
@@ -114,8 +122,8 @@ def fetch_google_trends_kr(limit: int = 4) -> List[str]:
         return []
 
 
-def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, Optional[str]]], List[str]]:
-    candidates: Dict[str, Tuple[str, Optional[str]]] = {}
+def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, str], List[str]]:
+    candidates: Dict[str, str] = {}
 
     pop_res = requests.get(
         f"{BASE_URL}/videos",
@@ -125,7 +133,7 @@ def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, O
     if "error" in pop_res:
         raise RuntimeError(f"YouTube API 오류: {pop_res['error']}")
     for item in pop_res.get("items", []):
-        candidates[item["id"]] = ("인기차트", None)
+        candidates[item["id"]] = "인기차트"
 
     for cat_id in EXTRA_POPULAR_CATS:
         try:
@@ -142,19 +150,19 @@ def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, O
             for item in c_res.get("items", []):
                 vid = item["id"]
                 if vid not in candidates:
-                    candidates[vid] = ("분야차트", None)
+                    candidates[vid] = "분야차트"
         except Exception:
             continue
 
     published_after = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     now_utc_hour = datetime.now(timezone.utc).hour
     seeds = SEARCH_SEEDS_A if (now_utc_hour // 6) % 2 == 0 else SEARCH_SEEDS_B
-    trend_keywords = fetch_google_trends_kr(limit=4)
+    trend_keywords = fetch_google_trends_kr(limit=8)
 
-    queries: List[Tuple[str, str, Optional[str]]] = [(q, f"#{q.split()[0]}", hint) for q, hint in seeds]
-    queries.extend((kw, f"#{kw}", None) for kw in trend_keywords)
+    queries: List[Tuple[str, str]] = [(q, f"#{q.split()[0]}") for q, _ in seeds]
+    queries.extend((kw, f"#{kw}") for kw in trend_keywords)
 
-    for q, src_label, hint in queries:
+    for q, src_label in queries:
         res = requests.get(
             f"{BASE_URL}/search",
             params={
@@ -170,17 +178,22 @@ def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, O
         for item in res.get("items", []):
             vid = item.get("id", {}).get("videoId")
             if vid and vid not in candidates:
-                candidates[vid] = (src_label, hint)
+                candidates[vid] = src_label
 
     return candidates, trend_keywords
 
 
-def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, Tuple[str, Optional[str]]]) -> int:
+def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, str]) -> int:
     cur = conn.cursor()
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat()
     cutoff_7d = (now - timedelta(days=7)).isoformat()
     cutoff_30d = (now - timedelta(days=30)).isoformat()
+
+    existing_meta = {
+        r[0]: (r[1], r[2], r[3])
+        for r in cur.execute("SELECT video_id, genre, ai_classified, topic FROM videos").fetchall()
+    }
 
     recent_ids = {
         r[0] for r in cur.execute(
@@ -199,6 +212,7 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, Tu
 
     all_ids = list(set(candidates.keys()) | recent_ids | older_ids)
     stored = 0
+    ai_queue: List[Dict] = []
 
     for i in range(0, len(all_ids), 50):
         batch = all_ids[i : i + 50]
@@ -214,6 +228,7 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, Tu
             vid = item["id"]
             snippet = item.get("snippet", {})
             stats = item.get("statistics", {})
+            views = int(stats.get("viewCount", 0))
             thumbs = snippet.get("thumbnails", {})
             thumb = (
                 thumbs.get("high", {}).get("url")
@@ -221,31 +236,55 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, Tu
                 or f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
             )
             dur = parse_duration(item.get("contentDetails", {}).get("duration", ""))
-            src_label, hint = candidates.get(vid, ("추적중", None))
+            src_label = candidates.get(vid, "추적중")
             cat_id = str(snippet.get("categoryId", "0"))
             kr_flag = 1 if is_korean_video(snippet) else 0
             topic_urls = item.get("topicDetails", {}).get("topicCategories") or []
-            genre = classify_genre(snippet, topic_urls=topic_urls, hint=hint)
+
+            prev = existing_meta.get(vid)
+            already_ai = bool(prev and prev[1] == 1 and prev[0] in ALL_GENRE_KEYS)
+            genre = prev[0] if already_ai else classify_genre_rule(snippet, topic_urls=topic_urls)
+            topic = prev[2] if already_ai else ""
+            ai_flag = 1 if already_ai else 0
+
+            # 화제성 가능성이 있는 신규/미분류 영상만 Gemini 분류 큐에 추가
+            if not already_ai and dur > 0 and views >= 10000:
+                ai_queue.append({
+                    "id": vid, "title": snippet.get("title", ""), "ch": snippet.get("channelTitle", ""),
+                    "desc": snippet.get("description", ""), "cat": cat_id, "topics": topic_urls, "views": views,
+                })
 
             cur.execute(
                 """
                 INSERT INTO videos
-                (video_id, title, channel_title, thumbnail, published_at, duration_sec, source, first_seen_at, category_id, is_korean, genre)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (video_id, title, channel_title, thumbnail, published_at, duration_sec, source, first_seen_at, category_id, is_korean, genre, ai_classified, topic)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(video_id) DO UPDATE SET
                     title=excluded.title, channel_title=excluded.channel_title,
                     thumbnail=excluded.thumbnail, duration_sec=excluded.duration_sec,
                     category_id=excluded.category_id, is_korean=excluded.is_korean,
-                    genre=excluded.genre
-                """,
+                    genre=CASE WHEN videos.ai_classified=1 AND videos.genre IN ({keys}) THEN videos.genre ELSE excluded.genre END
+                """.format(keys=",".join(f"'{k}'" for k in ALL_GENRE_KEYS)),
                 (vid, snippet.get("title", ""), snippet.get("channelTitle", ""), thumb,
-                 snippet.get("publishedAt", now_iso), dur, src_label, now_iso, cat_id, kr_flag, genre),
+                 snippet.get("publishedAt", now_iso), dur, src_label, now_iso, cat_id, kr_flag, genre, ai_flag, topic),
             )
             cur.execute(
                 "INSERT INTO snapshots (video_id, captured_at, views, likes, comments) VALUES (?, ?, ?, ?, ?)",
-                (vid, now_iso, int(stats.get("viewCount", 0)), int(stats.get("likeCount", 0)), int(stats.get("commentCount", 0))),
+                (vid, now_iso, views, int(stats.get("likeCount", 0)), int(stats.get("commentCount", 0))),
             )
             stored += 1
+
+    # 조회수 높은 순으로 Gemini 배치 자동 분류 실행 후 DB 캐싱
+    if ai_queue:
+        ai_queue.sort(key=lambda x: x["views"], reverse=True)
+        ai_results = classify_batch_with_gemini(ai_queue, batch_size=35, max_batches=10)
+        for vid, (g, tp) in ai_results.items():
+            cur.execute(
+                "UPDATE videos SET genre=?, topic=?, ai_classified=1 WHERE video_id=?",
+                (g, tp, vid),
+            )
+        print(f"[AI] Gemini 자동 분류 {len(ai_results)}/{min(len(ai_queue), 350)}건 완료")
+
     conn.commit()
     return stored
 
@@ -269,11 +308,8 @@ def calc_period_gain(
 
 
 def is_high_buzz(sh: int, views: int, age_hours: float, v_vel: float, p1: int, p7: int, p30: int) -> bool:
-    """조회수 1~2만대의 저화제성 영상을 걸러내고 진짜 인기/급등 영상만 통과시킴"""
     if sh == 1:
-        if views >= 50000:
-            return True
-        return age_hours <= 24.0 and v_vel >= 3000
+        return views >= 50000 or (age_hours <= 24.0 and v_vel >= 3000)
     if age_hours <= 24.0:
         return views >= 20000 or v_vel >= 1500
     if age_hours <= 72.0:
@@ -281,15 +317,17 @@ def is_high_buzz(sh: int, views: int, age_hours: float, v_vel: float, p1: int, p
     return views >= 70000 or p7 >= 50000 or p30 >= 80000
 
 
-def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
+def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> Tuple[List[Dict], List[str]]:
     cur = conn.cursor()
     now = datetime.now(timezone.utc)
     rows = cur.execute(
-        "SELECT video_id, title, channel_title, thumbnail, published_at, duration_sec, source, category_id, is_korean, genre FROM videos"
+        "SELECT video_id, title, channel_title, thumbnail, published_at, duration_sec, source, category_id, is_korean, genre, topic FROM videos"
     ).fetchall()
 
     all_items: List[Dict] = []
-    for vid, title, ch, thumb, pub_str, dur, src, cat_id, kr_flag, genre in rows:
+    topic_counter: Counter = Counter()
+
+    for vid, title, ch, thumb, pub_str, dur, src, cat_id, kr_flag, genre, topic in rows:
         if dur == 0:
             continue
         if is_foreign_sports(str(cat_id or "0"), kr_flag, title, ch):
@@ -331,6 +369,11 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
         if not is_high_buzz(sh_flag, views, age_hours, v_vel, p1, p7, p30):
             continue
 
+        g_clean = genre if genre in ALL_GENRE_KEYS else "etc"
+        tp_clean = (topic or "").strip()
+        if tp_clean and age_hours <= 168:
+            topic_counter[tp_clean] += 1
+
         e_rate = (likes + 3 * comments) / (views + 100.0)
         like_rate = likes / (views + 100.0)
         comm_rate = comments / (views + 100.0)
@@ -343,7 +386,7 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
         all_items.append({
             "id": vid, "t": title, "ch": ch, "th": thumb, "dur": dur,
             "sh": sh_flag, "kr": 1 if kr_flag == 1 else 0,
-            "g": genre or "etc", "v": views, "lk": likes, "cm": comments,
+            "g": g_clean, "tp": tp_clean, "v": views, "lk": likes, "cm": comments,
             "vel": int(v_vel), "hd": 1 if has_delta else 0, "br": round(breakout, 2),
             "lr": round(like_rate, 4), "cr": round(comm_rate, 5),
             "age": round(age_hours, 1), "src": src,
@@ -374,13 +417,14 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
                 picked[it["id"]] = it
 
     for g_key, _, _ in GENRES:
-        for sh_flag, limits in ((0, (("sc", 25), ("p1", 18), ("p7", 18), ("p30", 15))), (1, (("sc", 8), ("p1", 6)))):
+        for sh_flag, limits in ((0, (("sc", 30), ("p1", 20), ("p7", 20), ("p30", 15))), (1, (("sc", 10), ("p1", 8)))):
             sub = [x for x in all_items if x["sh"] == sh_flag and x["g"] == g_key]
             for key, lim in limits:
                 for it in sorted([x for x in sub if x[key] > 0], key=lambda x: x[key], reverse=True)[:lim]:
                     picked[it["id"]] = it
 
-    return list(picked.values())
+    emerging_topics = [tp for tp, cnt in topic_counter.most_common(10) if cnt >= 2]
+    return list(picked.values()), emerging_topics
 
 
 def generate_html(videos: List[Dict], trend_keywords: List[str]) -> None:
@@ -409,14 +453,18 @@ def main() -> None:
         sys.exit(1)
     run_at = datetime.now(timezone.utc).isoformat()
     conn = init_db()
-    candidates, trend_keywords = collect_candidates(lookback_hours=72)
+    candidates, google_trends = collect_candidates(lookback_hours=72)
     count = fetch_and_store_snapshots(conn, candidates)
     print(f"[완료] 스냅샷 {count}개 갱신")
-    videos = build_video_dataset(conn, run_at)
-    generate_html(videos, trend_keywords)
+    videos, ai_topics = build_video_dataset(conn, run_at)
+    merged_trends: List[str] = []
+    for kw in ai_topics + google_trends:
+        if kw and kw not in merged_trends:
+            merged_trends.append(kw)
+    generate_html(videos, merged_trends[:12])
     prune_old_data(conn)
     conn.close()
-    print(f"[완료] HTML 생성 (총 {len(videos)}개 영상 탑재)")
+    print(f"[완료] HTML 생성 (총 {len(videos)}개 영상, 신규 화제 {len(ai_topics)}개)")
 
 
 if __name__ == "__main__":
