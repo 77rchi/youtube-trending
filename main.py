@@ -27,6 +27,9 @@ BASE_URL = "https://www.googleapis.com/youtube/v3"
 KST = timezone(timedelta(hours=9))
 KEEP_DAYS = 35
 
+# 전체 차트 외 추가로 긁어올 한국 공식 카테고리 인기 차트 (호출당 1유닛)
+EXTRA_POPULAR_CATS = ["1", "2", "10", "15", "17", "20", "22", "23", "24", "25", "28"]
+
 
 def init_db() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
@@ -74,7 +77,6 @@ def prune_old_data(conn: sqlite3.Connection) -> None:
     cur.execute("DELETE FROM snapshots WHERE captured_at < ?", (cutoff_keep,))
     cur.execute("DELETE FROM videos WHERE first_seen_at < ?", (cutoff_keep,))
     cur.execute("DELETE FROM rank_history WHERE run_at < ?", (cutoff_rank,))
-    # 7일 지난 스냅샷은 하루 1개만 남겨 35일 보관 시에도 DB 용량 최소화
     cur.execute(
         """
         DELETE FROM snapshots
@@ -113,10 +115,10 @@ def fetch_google_trends_kr(limit: int = 4) -> List[str]:
         return []
 
 
-def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, Optional[str]]], List[str]]:
+def collect_candidates(lookback_hours: int = 120) -> Tuple[Dict[str, Tuple[str, Optional[str]]], List[str]]:
     candidates: Dict[str, Tuple[str, Optional[str]]] = {}
 
-    # 1) YouTube 한국 인기 차트
+    # 1) YouTube 한국 전체 인기 차트 (50개)
     pop_res = requests.get(
         f"{BASE_URL}/videos",
         params={"part": "id", "chart": "mostPopular", "regionCode": "KR", "maxResults": 50, "key": YOUTUBE_API_KEY},
@@ -127,9 +129,28 @@ def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, O
     for item in pop_res.get("items", []):
         candidates[item["id"]] = ("인기차트", None)
 
-    published_after = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    # 2) YouTube 한국 카테고리별 인기 차트 추가 수집 (호출당 1유닛으로 대량 확보)
+    for cat_id in EXTRA_POPULAR_CATS:
+        try:
+            c_res = requests.get(
+                f"{BASE_URL}/videos",
+                params={
+                    "part": "id", "chart": "mostPopular", "regionCode": "KR",
+                    "videoCategoryId": cat_id, "maxResults": 25, "key": YOUTUBE_API_KEY,
+                },
+                timeout=15,
+            ).json()
+            if "error" in c_res:
+                continue
+            for item in c_res.get("items", []):
+                vid = item["id"]
+                if vid not in candidates:
+                    candidates[vid] = ("분야차트", None)
+        except Exception:
+            continue
 
-    # 2) 시간대에 따라 한국 유튜브 인기 장르 검색어 번갈아 수집 (8개)
+    # 3) 30개 장르 순환 검색 + 실시간 이슈 검색 (호출당 30개씩 확보, API 비용 동일)
+    published_after = (datetime.now(timezone.utc) - timedelta(hours=lookback_hours)).strftime("%Y-%m-%dT%H:%M:%SZ")
     now_utc_hour = datetime.now(timezone.utc).hour
     seeds = SEARCH_SEEDS_A if (now_utc_hour // 6) % 2 == 0 else SEARCH_SEEDS_B
     trend_keywords = fetch_google_trends_kr(limit=4)
@@ -143,7 +164,7 @@ def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, Tuple[str, O
             params={
                 "part": "id", "q": q, "type": "video", "regionCode": "KR",
                 "relevanceLanguage": "ko", "order": "viewCount",
-                "publishedAfter": published_after, "maxResults": 10, "key": YOUTUBE_API_KEY,
+                "publishedAfter": published_after, "maxResults": 30, "key": YOUTUBE_API_KEY,
             },
             timeout=15,
         ).json()
@@ -165,13 +186,17 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, Tu
     cutoff_7d = (now - timedelta(days=7)).isoformat()
     cutoff_30d = (now - timedelta(days=30)).isoformat()
 
-    recent_ids = {r[0] for r in cur.execute("SELECT video_id FROM videos WHERE first_seen_at >= ?", (cutoff_7d,))}
-    # 8~30일차 영상은 하루 1회(오전 9시 KST) 최신 조회수 갱신
+    recent_ids = {
+        r[0] for r in cur.execute(
+            "SELECT video_id FROM videos WHERE first_seen_at >= ? ORDER BY first_seen_at DESC LIMIT 1500",
+            (cutoff_7d,),
+        )
+    }
     older_ids = set()
     if now.hour < 6:
         older_ids = {
             r[0] for r in cur.execute(
-                "SELECT video_id FROM videos WHERE first_seen_at >= ? AND first_seen_at < ? LIMIT 500",
+                "SELECT video_id FROM videos WHERE first_seen_at >= ? AND first_seen_at < ? ORDER BY first_seen_at DESC LIMIT 800",
                 (cutoff_30d, cutoff_7d),
             )
         }
@@ -232,7 +257,6 @@ def calc_period_gain(
     snaps: List[Tuple[datetime, int]], now: datetime, age_hours: float,
     views_now: int, period_hours: float, v_vel: float, has_delta: bool,
 ) -> int:
-    # 기간 내에 새로 올라온 영상은 누적 조회수 전체가 기간 증가량
     if age_hours <= period_hours:
         return views_now
     target = now - timedelta(hours=period_hours)
@@ -268,12 +292,12 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
             continue
 
         latest_t_str, views, likes, comments = raw_snaps[-1]
-        if views < 5000:
+        if views < 2000:  # 비주류 장르도 폭넓게 포함
             continue
         latest_dt = datetime.fromisoformat(latest_t_str)
         pub_dt = datetime.fromisoformat(pub_str.replace("Z", "+00:00"))
         age_hours = max((now - pub_dt).total_seconds() / 3600.0, 0.5)
-        if age_hours > 744:  # 31일 초과 제외
+        if age_hours > 744:
             continue
 
         snaps_dt = [(datetime.fromisoformat(s[0]), s[1]) for s in raw_snaps]
@@ -314,13 +338,13 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
             "sc": live_score, "p1": p1, "p7": p7, "p30": p30, "rc": "",
         })
 
-    # 실시간 순위 변동 기록 (롱폼 기준)
+    # 실시간 순위 변동 기록
     long_live = sorted([x for x in all_items if x["sh"] == 0 and x["sc"] > 0], key=lambda x: x["sc"], reverse=True)
     last_row = cur.execute("SELECT MAX(run_at) FROM rank_history WHERE tab='live'").fetchone()
     prev_ranks: Dict[str, int] = {}
     if last_row and last_row[0]:
         prev_ranks = dict(cur.execute("SELECT video_id, rank FROM rank_history WHERE tab='live' AND run_at=?", (last_row[0],)).fetchall())
-    for idx, item in enumerate(long_live[:60], 1):
+    for idx, item in enumerate(long_live[:100], 1):
         vid = item["id"]
         if prev_ranks:
             if vid not in prev_ranks:
@@ -331,18 +355,20 @@ def build_video_dataset(conn: sqlite3.Connection, run_at: str) -> List[Dict]:
         cur.execute("INSERT INTO rank_history (run_at, tab, video_id, rank) VALUES (?, 'live', ?, ?)", (run_at, vid, idx))
     conn.commit()
 
-    # 모바일 페이지가 빠르고 가볍도록 각 기간·장르별 핵심 상위 영상만 추려 통합 (~250개)
+    # 세분화된 30개 장르와 4개 기간을 모두 채우기 위해 탑재량 대폭 확대 (~800~1,200개)
     picked: Dict[str, Dict] = {}
-    for sh_flag, top_k in ((0, 70), (1, 35)):
+    for sh_flag, top_k in ((0, 150), (1, 80)):
         sub = [x for x in all_items if x["sh"] == sh_flag]
         for key in ("sc", "p1", "p7", "p30"):
             for it in sorted([x for x in sub if x[key] > 0], key=lambda x: x[key], reverse=True)[:top_k]:
                 picked[it["id"]] = it
+
     for g_key, _, _ in GENRES:
-        sub = [x for x in all_items if x["sh"] == 0 and x["g"] == g_key]
-        for key in ("sc", "p1", "p7"):
-            for it in sorted([x for x in sub if x[key] > 0], key=lambda x: x[key], reverse=True)[:12]:
-                picked[it["id"]] = it
+        for sh_flag, limits in ((0, (("sc", 25), ("p1", 18), ("p7", 18), ("p30", 15))), (1, (("sc", 8), ("p1", 6)))):
+            sub = [x for x in all_items if x["sh"] == sh_flag and x["g"] == g_key]
+            for key, lim in limits:
+                for it in sorted([x for x in sub if x[key] > 0], key=lambda x: x[key], reverse=True)[:lim]:
+                    picked[it["id"]] = it
 
     return list(picked.values())
 
@@ -373,7 +399,7 @@ def main() -> None:
         sys.exit(1)
     run_at = datetime.now(timezone.utc).isoformat()
     conn = init_db()
-    candidates, trend_keywords = collect_candidates(lookback_hours=72)
+    candidates, trend_keywords = collect_candidates(lookback_hours=120)
     count = fetch_and_store_snapshots(conn, candidates)
     print(f"[완료] 스냅샷 {count}개 갱신")
     videos = build_video_dataset(conn, run_at)
