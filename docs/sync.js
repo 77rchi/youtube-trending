@@ -11,10 +11,10 @@ const firebaseConfig = {
   appId: "1:176010603191:web:670216cdf065ad6f1abb32"
 };
 
-const GOOGLE_CLIENT_ID = "238173122820-4083dh5jlbdddcklcerse4cgfu2fcije.apps.googleusercontent.com";
+const GOOGLE_CLIENT_ID = "176010603191-ik78jgi9b8q86mng2kc5hl4amje9q5d5.apps.googleusercontent.com";
 
 const SYNC_KEYS = [
-  "yt_hide_v2", "yt_save_v2", "yt_seen_v2", "yt_cat_v4",
+  "yt_hide_v2", "yt_save_v2", "yt_seen_v2", "yt_cat_v5",
   "yt_kw_v1", "yt_preset_v1", "yt_fav_v1", "yt_note_v1",
   "yt_theme_v1", "yt_font_v1", "yt_hist_v1"
 ];
