@@ -29,8 +29,10 @@
     .search-row { display:flex; gap:6px; margin-bottom:8px; }
     .search-input { flex:1; background:#0f0f0f; border:1px solid #333; color:#fff; border-radius:9px; padding:8px 11px; font-size:13px; outline:none; }
     .preset-row { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-bottom:8px; }
-    .pre-btn { border:1px solid #383838; background:#222; color:#ddd; font-size:11.5px; font-weight:700; padding:5px 9px; border-radius:999px; cursor:pointer; }
-    .pre-btn.explore { background:rgba(168,85,247,.2); border-color:#c084fc; color:#e9d5ff; }
+    .pre-btn { border:1px solid #383838; background:#222; color:#9a9a9a; font-size:11.5px; font-weight:700; padding:5px 9px; border-radius:999px; cursor:pointer; transition:all .12s; }
+    .pre-btn.active { background:#f1f1f1; border-color:#f1f1f1; color:#111; }
+    .pre-btn.explore.active { background:rgba(168,85,247,.25); border-color:#c084fc; color:#f3e8ff; }
+    .pre-btn.main.active { background:rgba(255,0,51,.22); border-color:var(--accent); color:#fff; }
     .pre-btn.fold { margin-left:auto; background:transparent; border-color:#333; color:#93c5fd; }
     .chips { display:flex; flex-wrap:wrap; gap:5.5px; margin-bottom:9px; }
     .chips.compact { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:none; padding-bottom:2px; }
@@ -115,10 +117,10 @@
         <input id="qInput" class="search-input" type="search" placeholder="제목·채널·주제 검색..." oninput="render()" />
       </div>
       <div class="preset-row">
-        <button class="pre-btn" onclick="applyPreset('all')">전체</button>
-        <button class="pre-btn explore" onclick="applyPreset('explore')">🧭 낯선 분야 탐험</button>
-        <button class="pre-btn" onclick="applyPreset('main')">🔥 대중 인기</button>
-        <button class="pre-btn" onclick="applyPreset('none')">해제</button>
+        <button class="pre-btn" data-preset="all" onclick="applyPreset('all')">전체</button>
+        <button class="pre-btn explore" data-preset="explore" onclick="applyPreset('explore')">🧭 낯선 분야 탐험</button>
+        <button class="pre-btn main" data-preset="main" onclick="applyPreset('main')">🔥 대중 인기</button>
+        <button class="pre-btn" data-preset="none" onclick="applyPreset('none')">해제</button>
         <button id="foldBtn" class="pre-btn fold" onclick="toggleFold()">장르 30개 펼치기 ▾</button>
       </div>
       <div id="genreChips" class="chips compact"></div>
@@ -180,6 +182,7 @@
       catch { return new Set(def); }
     }
     function saveSet(k, s) { localStorage.setItem(k, JSON.stringify([...s])); }
+    function sameSet(s, arr) { return s.size === arr.length && arr.every(x => s.has(x)); }
 
     const state = {
       period: 'live', mode: 'long', diverse: true, unseenOnly: false, expanded: false,
@@ -208,7 +211,6 @@
       return h < 24 ? Math.floor(h) + '시간 전' : Math.floor(h/24) + '일 전';
     }
 
-    // 데스크톱 모드에서도 네이티브 <a href="intent://...">로 즉시 유튜브 앱 실행
     function linkAttrs(v) {
       const path = v.sh ? ('shorts/' + v.id) : ('watch?v=' + v.id);
       const web = 'https://www.youtube.com/' + path;
@@ -252,7 +254,18 @@
       return v.sc;
     }
 
+    function updatePresetUI() {
+      const cur = sameSet(state.cats, ALL_G) ? 'all'
+        : sameSet(state.cats, EXPLORE_G) ? 'explore'
+        : sameSet(state.cats, MAIN_G) ? 'main'
+        : (state.cats.size === 0 ? 'none' : '');
+      document.querySelectorAll('.pre-btn[data-preset]').forEach(b => {
+        b.classList.toggle('active', b.dataset.preset === cur);
+      });
+    }
+
     function renderChips(baseItems) {
+      updatePresetUI();
       const cnt = {};
       baseItems.forEach(v => cnt[v.g] = (cnt[v.g] || 0) + 1);
       const el = document.getElementById('genreChips');
