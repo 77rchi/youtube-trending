@@ -5,7 +5,7 @@ import re
 import sqlite3
 import sys
 import xml.etree.ElementTree as ET
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Optional, Tuple
 
@@ -29,6 +29,7 @@ OUTPUT_HTML = "docs/index.html"
 BASE_URL = "https://www.googleapis.com/youtube/v3"
 KST = timezone(timedelta(hours=9))
 KEEP_DAYS = 35
+AI_VER = 2  # 분류기 버전: 올리면 기존 미분류/구버전 영상 자동 재분류
 
 EXTRA_POPULAR_CATS = ["1", "2", "10", "15", "17", "20", "22", "23", "24", "25", "28"]
 
@@ -183,6 +184,25 @@ def collect_candidates(lookback_hours: int = 72) -> Tuple[Dict[str, str], List[s
     return candidates, trend_keywords
 
 
+def build_channel_genre_hints(conn: sqlite3.Connection) -> Dict[str, str]:
+    """DB에 누적된 AI 분류 이력으로 채널별 주력 장르를 자동 학습(3편 이상, 75% 일치)"""
+    ch_counts: Dict[str, Counter] = defaultdict(Counter)
+    for ch, g in conn.execute(
+        "SELECT channel_title, genre FROM videos WHERE ai_classified >= ? AND genre != 'etc'",
+        (AI_VER,),
+    ):
+        if ch and g in ALL_GENRE_KEYS:
+            ch_counts[ch][g] += 1
+    hints: Dict[str, str] = {}
+    for ch, cnt in ch_counts.items():
+        total = sum(cnt.values())
+        if total >= 3:
+            top_g, top_n = cnt.most_common(1)[0]
+            if top_n / total >= 0.75:
+                hints[ch] = top_g
+    return hints
+
+
 def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, str]) -> int:
     cur = conn.cursor()
     now = datetime.now(timezone.utc)
@@ -194,6 +214,7 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
         r[0]: (r[1], r[2], r[3])
         for r in cur.execute("SELECT video_id, genre, ai_classified, topic FROM videos").fetchall()
     }
+    ch_hints = build_channel_genre_hints(conn)
 
     recent_ids = {
         r[0] for r in cur.execute(
@@ -213,6 +234,7 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
     all_ids = list(set(candidates.keys()) | recent_ids | older_ids)
     stored = 0
     ai_queue: List[Dict] = []
+    valid_keys_sql = ",".join(f"'{k}'" for k in ALL_GENRE_KEYS)
 
     for i in range(0, len(all_ids), 50):
         batch = all_ids[i : i + 50]
@@ -240,22 +262,25 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
             cat_id = str(snippet.get("categoryId", "0"))
             kr_flag = 1 if is_korean_video(snippet) else 0
             topic_urls = item.get("topicDetails", {}).get("topicCategories") or []
+            ch_title = snippet.get("channelTitle", "")
 
             prev = existing_meta.get(vid)
-            already_ai = bool(prev and prev[1] == 1 and prev[0] in ALL_GENRE_KEYS)
-            genre = prev[0] if already_ai else classify_genre_rule(snippet, topic_urls=topic_urls)
+            already_ai = bool(prev and (prev[1] or 0) >= AI_VER and prev[0] in ALL_GENRE_KEYS)
+            genre = prev[0] if already_ai else classify_genre_rule(snippet, topic_urls=topic_urls, dur_sec=dur)
             topic = prev[2] if already_ai else ""
-            ai_flag = 1 if already_ai else 0
+            ai_flag = prev[1] if already_ai else 0
 
-            # 화제성 가능성이 있는 신규/미분류 영상만 Gemini 분류 큐에 추가
-            if not already_ai and dur > 0 and views >= 10000:
+            if not already_ai and dur > 0 and views >= 15000:
                 ai_queue.append({
-                    "id": vid, "title": snippet.get("title", ""), "ch": snippet.get("channelTitle", ""),
-                    "desc": snippet.get("description", ""), "cat": cat_id, "topics": topic_urls, "views": views,
+                    "id": vid, "title": snippet.get("title", ""), "ch": ch_title,
+                    "dur": dur, "desc": snippet.get("description", ""),
+                    "tags": snippet.get("tags") or [], "cat": cat_id,
+                    "topics": topic_urls, "ch_hist": ch_hints.get(ch_title, ""),
+                    "views": views,
                 })
 
             cur.execute(
-                """
+                f"""
                 INSERT INTO videos
                 (video_id, title, channel_title, thumbnail, published_at, duration_sec, source, first_seen_at, category_id, is_korean, genre, ai_classified, topic)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -263,9 +288,9 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
                     title=excluded.title, channel_title=excluded.channel_title,
                     thumbnail=excluded.thumbnail, duration_sec=excluded.duration_sec,
                     category_id=excluded.category_id, is_korean=excluded.is_korean,
-                    genre=CASE WHEN videos.ai_classified=1 AND videos.genre IN ({keys}) THEN videos.genre ELSE excluded.genre END
-                """.format(keys=",".join(f"'{k}'" for k in ALL_GENRE_KEYS)),
-                (vid, snippet.get("title", ""), snippet.get("channelTitle", ""), thumb,
+                    genre=CASE WHEN videos.ai_classified >= {AI_VER} AND videos.genre IN ({valid_keys_sql}) THEN videos.genre ELSE excluded.genre END
+                """,
+                (vid, snippet.get("title", ""), ch_title, thumb,
                  snippet.get("publishedAt", now_iso), dur, src_label, now_iso, cat_id, kr_flag, genre, ai_flag, topic),
             )
             cur.execute(
@@ -274,16 +299,14 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
             )
             stored += 1
 
-    # 조회수 높은 순으로 Gemini 배치 자동 분류 실행 후 DB 캐싱
     if ai_queue:
         ai_queue.sort(key=lambda x: x["views"], reverse=True)
-        ai_results = classify_batch_with_gemini(ai_queue, batch_size=35, max_batches=10)
+        ai_results = classify_batch_with_gemini(ai_queue, batch_size=25, max_batches=16)
         for vid, (g, tp) in ai_results.items():
             cur.execute(
-                "UPDATE videos SET genre=?, topic=?, ai_classified=1 WHERE video_id=?",
-                (g, tp, vid),
+                "UPDATE videos SET genre=?, topic=?, ai_classified=? WHERE video_id=?",
+                (g, tp, AI_VER, vid),
             )
-        print(f"[AI] Gemini 자동 분류 {len(ai_results)}/{min(len(ai_queue), 350)}건 완료")
 
     conn.commit()
     return stored
