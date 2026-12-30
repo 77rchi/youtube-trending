@@ -4,12 +4,12 @@ import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/fireb
 
 // ★ 아래 중괄호 안을 Firebase 콘솔에서 복사한 본인 설정값으로 교체하세요 ★
 const firebaseConfig = {
-  apiKey: "여기에_복사한_값",
-  authDomain: "여기에_복사한_값",
-  projectId: "여기에_복사한_값",
-  storageBucket: "여기에_복사한_값",
-  messagingSenderId: "여기에_복사한_값",
-  appId: "여기에_복사한_값"
+  apiKey: "AIzaSyA--dj4zNbPMGMOs8gAA9vujJwGIn1fp-4",
+  authDomain: "trending-sync-679e9.firebaseapp.com",
+  projectId: "trending-sync-679e9",
+  storageBucket: "trending-sync-679e9.firebasestorage.app",
+  messagingSenderId: "67454833200",
+  appId: "1:67454833200:web:15fc2cbb0961c5700793f5"
 };
 
 const SYNC_KEYS = [
