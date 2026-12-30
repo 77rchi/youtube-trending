@@ -2,7 +2,6 @@ import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/fireba
 import { initializeAuth, browserLocalPersistence, GoogleAuthProvider, signInWithCredential, signOut, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, doc, setDoc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
-
 const firebaseConfig = {
   apiKey: "AIzaSyAOYJLyP27LdDZ9NNauomuiC9iDe4v96rM",
   authDomain: "trending-93ece.firebaseapp.com",
@@ -12,7 +11,7 @@ const firebaseConfig = {
   appId: "1:176010603191:web:670216cdf065ad6f1abb32"
 };
 
-const GOOGLE_CLIENT_ID = "176010603191-ik78jgi9b8q86mng2kc5hl4amje9q5d5.apps.googleusercontent.com";
+const GOOGLE_CLIENT_ID = "238173122820-4083dh5jlbdddcklcerse4cgfu2fcije.apps.googleusercontent.com";
 
 const SYNC_KEYS = [
   "yt_hide_v2", "yt_save_v2", "yt_seen_v2", "yt_cat_v4",
@@ -22,7 +21,7 @@ const SYNC_KEYS = [
 const SET_KEYS = new Set(["yt_hide_v2", "yt_save_v2", "yt_seen_v2", "yt_fav_v1", "yt_kw_v1"]);
 const META_KEY = "yt_sync_meta_v2";
 
-let auth = null, db = null, currentUser = null, unsubSnap = null;
+let auth = null, db = null, currentUser = null, unsubSnap = null, tokenClient = null;
 let isApplying = false, snapReady = false, saveTimer = null;
 const dirtyKeys = new Set();
 
@@ -55,50 +54,15 @@ function mergeKeyValue(k, localV, cloudV) {
       const a = JSON.parse(cloudV), b = JSON.parse(localV);
       if (Array.isArray(a) && Array.isArray(b)) return JSON.stringify([...new Set([...a, ...b])]);
     }
-    if (k === "yt_note_v1") {
-      return JSON.stringify({ ...JSON.parse(localV), ...JSON.parse(cloudV) });
-    }
+    if (k === "yt_note_v1") return JSON.stringify({ ...JSON.parse(localV), ...JSON.parse(cloudV) });
     if (k === "yt_preset_v1") {
-      const cArr = JSON.parse(cloudV), lArr = JSON.parse(localV);
       const map = new Map();
-      lArr.forEach(p => map.set(p.name, p));
-      cArr.forEach(p => map.set(p.name, p));
+      JSON.parse(localV).forEach(p => map.set(p.name, p));
+      JSON.parse(cloudV).forEach(p => map.set(p.name, p));
       return JSON.stringify([...map.values()]);
     }
   } catch {}
   return cloudV;
-}
-
-async function handleGisCredential(res) {
-  if (!res || !res.credential || !auth) return;
-  renderSyncUI(null, "구글 계정 연결 중...");
-  try {
-    const cred = GoogleAuthProvider.credential(res.credential);
-    await signInWithCredential(auth, cred);
-  } catch (e) {
-    console.error(e);
-    alert("구글 로그인 실패: " + e.message);
-    renderSyncUI(null);
-  }
-}
-
-function mountGoogleBtn() {
-  const el = document.getElementById("gSignInBtn");
-  if (!el) return;
-  if (!window.google || !window.google.accounts || !window.google.accounts.id) {
-    setTimeout(mountGoogleBtn, 250);
-    return;
-  }
-  window.google.accounts.id.initialize({
-    client_id: GOOGLE_CLIENT_ID,
-    callback: handleGisCredential,
-    ux_mode: "popup",
-  });
-  el.innerHTML = "";
-  window.google.accounts.id.renderButton(el, {
-    type: "standard", theme: "filled_black", size: "large",
-    text: "signin_with", shape: "pill", width: 280,
-  });
 }
 
 function renderSyncUI(user, statusText = "") {
@@ -113,9 +77,16 @@ function renderSyncUI(user, statusText = "") {
   }
   if (!user) {
     box.innerHTML = `
-      <div class="sec-sub">${escTxt(statusText || "로그인하면 폰·태블릿·시크릿모드 간 숨김 채널·저장함·설정이 실시간 자동 동기화됩니다.")}</div>
-      <div id="gSignInBtn" style="display:flex;justify-content:center;min-height:42px"></div>`;
-    mountGoogleBtn();
+      <div class="sec-sub">${escTxt(statusText || "구글 계정으로 로그인하면 숨긴 채널·저장함·설정이 저장되어 다른 기기나 시크릿모드에서도 그대로 이어 쓸 수 있어요.")}</div>
+      <button type="button" onclick="cloudLogin()" style="width:100%;display:flex;align-items:center;justify-content:center;gap:8px;padding:10px 14px;border-radius:10px;border:1px solid #dadce0;background:#ffffff;color:#1f1f1f;font-size:13px;font-weight:800;cursor:pointer;">
+        <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true">
+          <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+          <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+          <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+          <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+        </svg>
+        <span>구글 계정으로 로그인</span>
+      </button>`;
   } else {
     box.innerHTML = `
       <div class="item-row" style="margin-bottom:8px">
@@ -123,14 +94,46 @@ function renderSyncUI(user, statusText = "") {
         <button class="sm-btn danger" onclick="cloudLogout()">로그아웃</button>
       </div>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px">
-        <span class="sec-sub" style="margin:0">${escTxt(statusText || "⚡ 실시간 동기화 연결됨")}</span>
+        <span class="sec-sub" style="margin:0">${escTxt(statusText || "✓ 내 설정 자동 저장 중")}</span>
         <div style="display:flex;gap:5px">
-          <button class="sm-btn" onclick="cloudForcePull()">📥 덮어받기</button>
+          <button class="sm-btn" onclick="cloudForcePull()">📥 불러오기</button>
           <button class="sm-btn pri" onclick="cloudForcePush()">📤 지금 저장</button>
         </div>
       </div>`;
   }
 }
+
+window.cloudLogin = () => {
+  if (!auth) return;
+  if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
+    alert("구글 로그인 모듈을 불러오는 중입니다. 2초 뒤 다시 눌러주시거나 광고 차단 기능을 꺼주세요.");
+    return;
+  }
+  if (!tokenClient) {
+    tokenClient = window.google.accounts.oauth2.initTokenClient({
+      client_id: GOOGLE_CLIENT_ID,
+      scope: "openid email profile",
+      callback: async (resp) => {
+        if (resp.error) {
+          if (resp.error !== "popup_closed_by_user") alert("구글 로그인 오류: " + resp.error);
+          return;
+        }
+        if (!resp.access_token) return;
+        renderSyncUI(null, "로그인 처리 중...");
+        try {
+          const cred = GoogleAuthProvider.credential(null, resp.access_token);
+          await signInWithCredential(auth, cred);
+          if (window.showToast) window.showToast("✅ 로그인 완료! 내 설정이 자동 저장됩니다.");
+        } catch (e) {
+          console.error(e);
+          alert("로그인 연결 실패: " + e.message);
+          renderSyncUI(null);
+        }
+      },
+    });
+  }
+  tokenClient.requestAccessToken({ prompt: "select_account" });
+};
 
 async function flushDirtyKeys(notify = false) {
   if (!currentUser || !db || !dirtyKeys.size) return;
@@ -138,15 +141,13 @@ async function flushDirtyKeys(notify = false) {
   const keysPatch = {};
   const now = Date.now();
   dirtyKeys.forEach(k => {
-    const val = localStorage.getItem(k);
-    const t = meta.ts[k] || now;
-    keysPatch[k] = { v: val, t };
+    keysPatch[k] = { v: localStorage.getItem(k), t: meta.ts[k] || now };
   });
   dirtyKeys.clear();
   try {
     await setDoc(doc(db, "users", currentUser.uid), { keys: keysPatch, updatedAt: now }, { merge: true });
-    renderSyncUI(currentUser, "☁️ 방금 클라우드에 동기화됨");
-    if (notify && window.showToast) window.showToast("☁️ 현재 기기 설정을 클라우드에 저장했습니다.");
+    renderSyncUI(currentUser, "✓ 방금 설정 저장됨");
+    if (notify && window.showToast) window.showToast("✓ 현재 설정을 계정에 저장했습니다.");
   } catch (e) {
     console.error(e);
     renderSyncUI(currentUser, "저장 실패 (Firestore 보안 규칙 확인)");
@@ -167,7 +168,7 @@ window.onLocalSyncChange = (k) => {
 function startRealtimeSync(user) {
   if (unsubSnap) { unsubSnap(); unsubSnap = null; }
   snapReady = false;
-  renderSyncUI(user, "클라우드와 실시간 연결 중...");
+  renderSyncUI(user, "저장된 설정 확인 중...");
 
   const userRef = doc(db, "users", user.uid);
   unsubSnap = onSnapshot(userRef, async (snap) => {
@@ -230,7 +231,7 @@ function startRealtimeSync(user) {
       saveMeta(meta);
       if (localChanged && window.reloadStateFromStorage) window.reloadStateFromStorage();
       if (dirtyKeys.size) await flushDirtyKeys(false);
-      else renderSyncUI(user, "⚡ 실시간 동기화 연결됨");
+      else renderSyncUI(user, "✓ 내 설정 자동 저장 중");
       return;
     }
 
@@ -254,12 +255,12 @@ function startRealtimeSync(user) {
 
     if (localChanged) {
       if (window.reloadStateFromStorage) window.reloadStateFromStorage();
-      renderSyncUI(user, "⚡ 다른 기기 변경사항 반영됨");
-      if (window.showToast) window.showToast("☁️ 다른 기기의 변경사항이 동기화되었습니다.");
+      renderSyncUI(user, "✓ 다른 기기 변경사항 반영됨");
+      if (window.showToast) window.showToast("✓ 다른 기기에서 바뀐 설정이 반영되었습니다.");
     }
   }, (err) => {
     console.error(err);
-    renderSyncUI(user, "실시간 연결 오류 (Firestore 보안 규칙 확인)");
+    renderSyncUI(user, "연결 오류 (Firestore 보안 규칙 확인)");
   });
 }
 
@@ -274,7 +275,7 @@ window.cloudLogout = async () => {
 window.cloudForcePull = async () => {
   if (!currentUser || !db) return;
   const snap = await getDoc(doc(db, "users", currentUser.uid));
-  if (!snap.exists()) { if (window.showToast) window.showToast("클라우드에 저장된 데이터가 없습니다."); return; }
+  if (!snap.exists()) { if (window.showToast) window.showToast("저장된 설정이 없습니다."); return; }
   const cloudKeys = parseCloudKeys(snap.data());
   const meta = loadMeta();
   isApplying = true;
@@ -289,8 +290,8 @@ window.cloudForcePull = async () => {
   meta.uid = currentUser.uid;
   saveMeta(meta);
   if (window.reloadStateFromStorage) window.reloadStateFromStorage();
-  renderSyncUI(currentUser, "📥 클라우드에서 불러옴");
-  if (window.showToast) window.showToast("☁️ 클라우드 설정을 불러왔습니다.");
+  renderSyncUI(currentUser, "📥 저장된 설정 불러옴");
+  if (window.showToast) window.showToast("✓ 저장된 설정을 불러왔습니다.");
 };
 
 window.cloudForcePush = () => {
