@@ -12,13 +12,12 @@ from typing import Dict, List, Optional, Tuple
 import requests
 
 # ==========================================================
-# 사용자 맞춤 설정 (원하는 대로 숫자를 바꿔서 쓸 수 있습니다)
+# 사용자 맞춤 설정
 # ==========================================================
-KOREAN_ONLY = True                # True: 한국어 영상만 수집/노출 (해외 영어 영상 자동 제외)
-EXCLUDE_CATEGORIES_FROM_ALL = {"17"}  # 종합 탭에서 제외할 카테고리 ("17": 스포츠). 포함하려면 set()
-MAX_PER_CATEGORY_IN_ALL = 2       # 종합 탭에서 같은 분야(음악/게임/예능 등) 최대 노출 수
-MAX_PER_SOURCE_IN_ALL = 1         # 종합 탭에서 같은 급상승 키워드(주제) 최대 노출 수
-MAX_PER_CHANNEL = 1               # 한 탭 안에서 같은 채널 최대 노출 수
+EXCLUDE_FOREIGN_SPORTS = True     # True: 해외 스포츠 영상만 차단 (일반 해외 인기 영상·국내 스포츠는 노출)
+MAX_PER_CATEGORY_IN_ALL = 4       # 종합 탭에서 같은 분야 최대 노출 수
+MAX_PER_SOURCE_IN_ALL = 3         # 종합 탭에서 같은 이슈(키워드) 최대 노출 수
+MAX_PER_CHANNEL = 2               # 한 탭 안에서 같은 채널 최대 노출 수
 # ==========================================================
 
 YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "").strip()
@@ -45,14 +44,29 @@ CATEGORY_NAMES = {
     "28": "과학·IT",
 }
 
-# 옛날 인급동 스타일 세부 탭 구성
-TAB_CATEGORY_GROUPS = {
-    "music": {"10"},
-    "gaming": {"20"},
-    "ent": {"1", "23", "24"},
-    "life": {"2", "15", "19", "22", "26", "27", "28"},
-    "news": {"25"},
-}
+# 카테고리 다중 선택 탭의 그룹 정의
+CATEGORY_GROUPS = [
+    ("music", "🎵 음악", {"10"}),
+    ("gaming", "🎮 게임", {"20"}),
+    ("ent", "🎬 예능·영화", {"1", "23", "24"}),
+    ("life", "💡 일상·지식", {"2", "15", "19", "22", "26", "27", "28"}),
+    ("news", "📰 뉴스·이슈", {"25"}),
+    ("sports", "⚽ 국내 스포츠", {"17"}),
+]
+
+# 스포츠 카테고리 외에 분류가 잘못된 해외 스포츠 하이라이트 추가 감지용
+FOREIGN_SPORTS_PATTERN = re.compile(
+    r"\b(nba|nfl|mlb|nhl|ufc|epl|premier league|champions league|"
+    r"laliga|la liga|serie a|bundesliga|ligue 1|espn|sky sports|f1|formula 1)\b",
+    re.IGNORECASE,
+)
+
+
+def map_category_group(category_id: str) -> str:
+    for key, _, id_set in CATEGORY_GROUPS:
+        if category_id in id_set:
+            return key
+    return "life"
 
 
 def init_db() -> sqlite3.Connection:
@@ -99,7 +113,6 @@ def init_db() -> sqlite3.Connection:
         )
     """)
 
-    # 기존 DB 자동 업그레이드 (이전 버전에서 만든 DB와 충돌 방지)
     existing_cols = {row[1] for row in cur.execute("PRAGMA table_info(videos)").fetchall()}
     if "category_id" not in existing_cols:
         cur.execute("ALTER TABLE videos ADD COLUMN category_id TEXT DEFAULT '0'")
@@ -134,7 +147,7 @@ def parse_iso8601_duration(duration: str) -> int:
 
 
 def is_korean_video(snippet: Dict) -> bool:
-    """한국 시청자 대상 영상인지 판별 (해외 영어 스포츠·해외 채널 차단)"""
+    """한국어 영상 여부 판별"""
     audio_lang = (snippet.get("defaultAudioLanguage") or "").lower()
     default_lang = (snippet.get("defaultLanguage") or "").lower()
     if audio_lang.startswith("ko") or default_lang.startswith("ko"):
@@ -144,14 +157,22 @@ def is_korean_video(snippet: Dict) -> bool:
     channel = snippet.get("channelTitle", "")
     desc = snippet.get("description", "")
 
-    # 제목이나 채널명에 한글이 포함된 경우
     if re.search(r"[가-힣]", title) or re.search(r"[가-힣]", channel):
         return True
-
-    # K-POP MV처럼 영문 제목이지만 한국어 설명이 충분히 포함된 경우
     if len(re.findall(r"[가-힣]", desc)) >= 8:
         return True
 
+    return False
+
+
+def is_foreign_sports(cat_id: str, kr_flag: int, title: str, channel: str) -> bool:
+    """해외 스포츠 영상 여부 판별"""
+    if kr_flag == 1:
+        return False
+    if cat_id == "17":
+        return True
+    if FOREIGN_SPORTS_PATTERN.search(f"{title} {channel}"):
+        return True
     return False
 
 
@@ -175,7 +196,7 @@ def fetch_google_trends_kr(limit: int = 10) -> List[str]:
 def collect_candidate_video_ids(lookback_hours: int = 72) -> Tuple[Dict[str, str], List[str]]:
     candidates: Dict[str, str] = {}
 
-    # 1) YouTube 한국 mostPopular 차트 (호출당 1유닛)
+    # 1) YouTube 한국 mostPopular 차트 (한국에서 인기 있는 해외 영상 포함)
     pop_res = requests.get(
         f"{BASE_URL}/videos",
         params={
@@ -274,7 +295,6 @@ def fetch_and_store_snapshots(conn: sqlite3.Connection, candidates: Dict[str, st
             category_id = str(snippet.get("categoryId", "0"))
             kr_flag = 1 if is_korean_video(snippet) else 0
 
-            # 기존 영상도 category_id와 is_korean 정보를 최신화
             cur.execute(
                 """
                 INSERT INTO videos
@@ -340,7 +360,11 @@ def score_all_videos(
     for vid, title, channel, thumbnail, pub_str, duration_sec, source, cat_id, kr_flag in videos:
         if duration_sec == 0:
             continue
-        if KOREAN_ONLY and kr_flag == 0:
+
+        cat_id_str = str(cat_id or "0")
+
+        # 해외 스포츠 영상만 정밀 제외 (일반 해외 인기 영상 및 국내 스포츠는 유지)
+        if EXCLUDE_FOREIGN_SPORTS and is_foreign_sports(cat_id_str, kr_flag, title, channel):
             continue
 
         snaps = cur.execute(
@@ -403,13 +427,14 @@ def score_all_videos(
         final_score = raw_score / time_decay
 
         is_shorts = duration_sec <= 180
-        cat_id_str = str(cat_id or "0")
+        group_key = map_category_group(cat_id_str)
 
         scored.append(
             {
                 "score": round(final_score, 2),
                 "video_id": vid,
                 "is_shorts": is_shorts,
+                "is_korean": kr_flag == 1,
                 "title": title,
                 "channel": channel,
                 "thumbnail": thumbnail,
@@ -422,6 +447,7 @@ def score_all_videos(
                 "source": source,
                 "category_id": cat_id_str,
                 "category_name": CATEGORY_NAMES.get(cat_id_str, "기타"),
+                "group_key": group_key,
             }
         )
 
@@ -431,12 +457,12 @@ def score_all_videos(
 
 def select_diverse_videos(
     items: List[Dict],
-    limit: int = 20,
+    limit: int = 30,
     max_per_category: Optional[int] = None,
     max_per_source: Optional[int] = None,
     max_per_channel: int = MAX_PER_CHANNEL,
 ) -> List[Dict]:
-    """분야·키워드(주제)·채널 중복을 제한해 골고루 선별"""
+    """분야·이슈(키워드)·채널 중복을 제한해 골고루 선별"""
     selected: List[Dict] = []
     cat_counts: Counter = Counter()
     src_counts: Counter = Counter()
@@ -444,7 +470,7 @@ def select_diverse_videos(
 
     for item in items:
         ch = item["channel"]
-        cat = item["category_id"]
+        cat = item["group_key"]
         src = item["source"]
 
         if max_per_channel and ch_counts[ch] >= max_per_channel:
@@ -464,6 +490,25 @@ def select_diverse_videos(
             break
 
     return selected
+
+
+def build_category_pool(long_scored: List[Dict], per_group_limit: int = 15) -> List[Dict]:
+    """카테고리 다중 선택 탭용 통합 풀 생성 (각 카테고리별 상위 영상 확보 후 점수순 정렬)"""
+    merged: Dict[str, Dict] = {}
+    for group_key, _, _ in CATEGORY_GROUPS:
+        group_items = [v for v in long_scored if v["group_key"] == group_key]
+        picked = select_diverse_videos(
+            group_items,
+            limit=per_group_limit,
+            max_per_source=MAX_PER_SOURCE_IN_ALL,
+            max_per_channel=MAX_PER_CHANNEL,
+        )
+        for item in picked:
+            merged[item["video_id"]] = item
+
+    pool = list(merged.values())
+    pool.sort(key=lambda x: x["score"], reverse=True)
+    return pool
 
 
 def apply_and_save_rank_changes(
@@ -487,7 +532,7 @@ def apply_and_save_rank_changes(
     for idx, item in enumerate(items, 1):
         vid = item["video_id"]
         if not prev_ranks:
-            item["rank_change"] = None  # 최초 실행 시 비교 대상 없음
+            item["rank_change"] = None
         elif vid not in prev_ranks:
             item["rank_change"] = "NEW"
         else:
@@ -543,9 +588,9 @@ def render_rank_change_badge(rc: Optional[str]) -> str:
     return '<span class="rc rc-same">-</span>'
 
 
-def render_cards(items: List[Dict]) -> str:
+def render_cards(items: List[Dict], show_rank_change: bool = True) -> str:
     if not items:
-        return '<div class="empty">해당 분야에 집계된 한국어 급상승 영상이 아직 없습니다.</div>'
+        return '<div class="empty">집계된 급상승 영상이 아직 없습니다.</div>'
 
     cards = []
     for idx, item in enumerate(items, 1):
@@ -563,41 +608,9 @@ def render_cards(items: List[Dict]) -> str:
             f'<span class="pill cat">{html.escape(item["category_name"])}</span>',
             f'<span class="pill vel">{vel_text}</span>',
         ]
+        if not item["is_korean"]:
+            badges.append('<span class="pill global">🌐 해외</span>')
         if item["has_delta"] and item["breakout"] >= 1.5:
             badges.append(f'<span class="pill boost">🚀 {item["breakout"]}x 급등</span>')
         if item["source"].startswith("#"):
-            badges.append(f'<span class="pill tag">{html.escape(item["source"])}</span>')
-
-        rc_badge = render_rank_change_badge(item.get("rank_change"))
-        safe_ch = html.escape(item["channel"], quote=True)
-        safe_src = html.escape(item["source"], quote=True)
-
-        card_html = f"""
-        <article class="card" data-channel="{safe_ch}" data-source="{safe_src}">
-          <a class="card-link" href="{fallback_url}" target="_blank" rel="noopener noreferrer"
-             onclick="return openYouTube(event, '{item['video_id']}', {is_shorts_js})">
-            <div class="thumb-wrap">
-              <img src="{html.escape(item['thumbnail'])}" alt="" loading="lazy" />
-              <div class="rank-group">
-                <span class="{rank_cls}">{idx}</span>
-                {rc_badge}
-              </div>
-              <span class="duration">{format_duration(item['duration_sec'])}</span>
-            </div>
-            <div class="info">
-              <h2 class="title">{html.escape(item['title'])}</h2>
-              <div class="meta">
-                <span class="channel">{html.escape(item['channel'])}</span>
-                <span>· 조회수 {format_kr_number(item['views'])}회 · {format_age(item['age_hours'])}</span>
-              </div>
-              <div class="badges">{''.join(badges)}</div>
-            </div>
-          </a>
-          <div class="card-footer">
-            <button type="button" class="hide-btn" data-channel="{safe_ch}" onclick="hideChannel(this)">
-              ✕ 이 채널 숨기기
-            </button>
-          </div>
-        </article>
-        """
-       
+            badges.append(f'<span class="pill tag">{ht
